@@ -1,0 +1,213 @@
+# Service clients (AbpGuard 0.11.0): design for review
+
+Status: **draft, for review by Toda Dev and Toda Enterprise** (22 Nov 2026). No code yet; it's built on main after
+0.10.0 lands.
+
+## Why
+
+A host sometimes has to let another server act as one of its service accounts for as long as the link lasts. The
+marketplace is the first: each Toda site that connects downloads plugins as its company's site account, long after the
+admin who connected it has left. Personal tokens don't fit. They are long-lived bearer secrets with an expiry the
+holder can't renew, and they go out in every request. What fits is OAuth's client credentials:
+- a client ID and a secret, kept by the server that holds them and sent only to the token endpoint;
+- short access tokens, made again as needed;
+- a secret replaced without stopping the servers that use it.
+
+## What a service client is
+
+- A **confidential client bound to one service account**. A service account may have several clients, each with a name
+  ("acme site HQ", "acme site DR"), so one is deleted without the others. An agent's account has none, as it holds no
+  tokens.
+- It carries the same **limits a personal token does**, checked the same way by the host:
+  - its access, read or write;
+  - the resources it's limited to (none for all);
+  - its tools (none for all).
+
+  A client is never wider than its account's rights.
+- **Its client ID** is `svc_` and 20 random base32 characters. The ID isn't a secret: it shows in lists and logs.
+- **Its secret** is `gss_` and 43 base64url characters, 256 random bits. It's shown once, when made or replaced. Guard
+  keeps only its SHA-256, as it does for personal tokens: a secret that random needs no slow hash.
+  - The first 8 characters are kept to show in lists, with the prefix.
+  - Secret checks compare in fixed time.
+
+## The grant
+
+`POST /connect/token` with `grant_type=client_credentials`, `client_id` and `client_secret`, in HTTP Basic or the form
+body, both as OAuth allows. `scope` is optional. The only scope given is the API's (`GuardOptions.ApiScope`):
+- there's never `offline_access` or a refresh token;
+- an id token is never given.
+
+**The token:**
+- The subject (`sub`) is the service account, so the host's rights apply as for any of its tokens.
+- It also carries `name`, `display_name`, the client's ID (`client_id`), and the client's access and limits, under the
+  claims app tokens already use (`GuardNames.TokenClaim`, `TokenAccessClaim`).
+- Its `amr` is `["client"]`. It has no `auth_time` and no strong-time claim, so **a service client never passes a
+  step-up**. A host that wants a client to do something sensitive builds that on purpose, through
+  `IServiceClients` below.
+- It lasts **10 minutes** by default (`Guard:ServiceClients:TokenMinutes`, 5 to 60).
+
+**What the endpoint checks, in order. Any failure answers `invalid_client`, with no detail that tells an unknown ID from
+a wrong secret:**
+1. The feature is on: `Guard:Features:ServiceClients`, off by default. The discovery document lists
+   `client_credentials` only while it's on.
+2. The client exists, isn't deleted and isn't locked out.
+3. The secret matches the current hash, or the previous one while its overlap lasts.
+4. The account is active, a service account, not an agent's, and not merged.
+5. The client's rate limit isn't spent: 30 tokens an hour by default (`Guard:ServiceClients:TokensPerHour`). A server
+   asks about 6 an hour.
+
+**Each token issued is audited** as `ServiceClientSignIn`: the account, the client, the address, and whether the previous
+secret was used. A host can see who still uses the old one before the overlap ends.
+
+**How it fits OpenIddict (7.7):**
+- Each client also has an OpenIddict application row (confidential, permitted the token endpoint, the
+  `client_credentials` grant and the API scope). OpenIddict then records each token's entry against that application,
+  and the entry checks Guard already runs (`EnableTokenEntryValidation`) cover these tokens.
+- Guard keeps the secrets in its own table, not in OpenIddict's single `ClientSecret`. An event handler, ordered before
+  OpenIddict's own client-secret check, takes over for service clients:
+  - it tries the current hash, then the previous one;
+  - it counts failures toward the lockout;
+  - it marks the request authenticated, so OpenIddict's check passes it by.
+
+  OpenIddict's PBKDF2 secret stays a random value nobody has.
+- The grant is enabled with `AllowClientCredentialsFlow()` only while the feature is on, as the code flow already is
+  for apps.
+
+## Secrets: replacing one without stopping the servers
+
+- **New secret** makes a new one and shows it once. The previous hash stays valid until the overlap runs out, a day by
+  default (`Guard:ServiceClients:Overlap`, from zero to 7 days).
+  - A second replacement within the overlap ends the first previous secret at once. There are never more than two
+    valid secrets.
+  - An overlap of zero ends the old secret at once: that's the choice when a secret leaks.
+- **End the previous secret now** is a separate action, for a holder that has switched over early.
+- Tokens already issued live out their 10 minutes. Replacing a secret is routine, not a revocation.
+
+## Ending it
+
+- **Deleting a client:**
+  - revokes its tokens at once (by its application, through OpenIddict's token entries);
+  - deletes its hashes and its application row.
+
+  The audit log keeps its history. A deleted client's ID is never given out again.
+- **An account that stops being active** (deactivated, locked or merged) gets no new token. Its clients' live tokens are
+  revoked with its other sign-ins:
+  - `AccountSessions.EndEverywhereAsync` also revokes the subject's client tokens;
+  - a validation handler refuses a client token whose account isn't active, as a backstop if a revocation is missed.
+
+  The clients themselves stay, so reactivating the account brings them back.
+- **Lockout is per client, never per account.** 10 wrong secrets in 15 minutes lock the client for 15 minutes
+  (`Guard:ServiceClients:Lockout`). It's audited, and an admin may unlock it sooner. An unknown client ID counts against
+  the caller's address, as a wrong password does.
+
+## For the host: `IServiceClients` (AbpGuard.Contracts)
+
+Like `IServiceAccounts`: each call is audited as whoever the host acts for. The host decides who may ask and which
+step-up it takes (the marketplace's `sites`).
+
+```csharp
+public sealed record ServiceClientInput(Guid AccountId, string Name)
+{
+    public string Access { get; init; } = "read";          // read or write
+    public IReadOnlyList<Guid>? ResourceIds { get; init; }  // none for all
+    public IReadOnlyList<string>? Tools { get; init; }      // none for all
+}
+
+public sealed record ServiceClientInfo(
+    Guid Id, Guid AccountId, string Name, string ClientId, string SecretPrefix, string Access,
+    IReadOnlyList<Guid>? ResourceIds, IReadOnlyList<string>? Tools,
+    DateTime CreatedAt, DateTime SecretMadeAt, DateTime? PreviousSecretEndsAt,
+    DateTime? LastUsedAt, string? LastUsedFrom, DateTime? LockedUntil);
+
+public sealed record NewServiceClientSecret(ServiceClientInfo Client, string Secret);
+
+public interface IServiceClients
+{
+    Task<NewServiceClientSecret> CreateAsync(ServiceClientInput input, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<ServiceClientInfo>> ListAsync(Guid accountId, CancellationToken cancellationToken = default);
+    Task<ServiceClientInfo?> FindAsync(string clientId, CancellationToken cancellationToken = default);
+    Task<NewServiceClientSecret> NewSecretAsync(Guid clientId, TimeSpan? overlap = null, CancellationToken cancellationToken = default);
+    Task EndPreviousSecretAsync(Guid clientId, CancellationToken cancellationToken = default);
+    Task UnlockAsync(Guid clientId, CancellationToken cancellationToken = default);
+    Task DeleteAsync(Guid clientId, CancellationToken cancellationToken = default);
+}
+```
+
+- A name is unique within its account, at most 100 characters.
+- An account has at most 50 clients (`Guard:ServiceClients:PerAccount`).
+
+`ServiceClientChangedEto` (made, new secret, deleted) lets a host keep its own records in step. For example, the
+marketplace's `LinkedSite` follows its client's deletion.
+
+## In Guard's administration
+
+**Endpoints**, next to the service account's tokens (`api/guard/service-accounts/{id}/...`), behind the feature:
+
+| | |
+|---|---|
+| `GET clients` | the account's clients |
+| `POST clients` | a new client, with its secret once |
+| `POST clients/{clientId}/secret` | a new secret, with the overlap (optional) |
+| `DELETE clients/{clientId}/previous-secret` | end the previous secret now |
+| `POST clients/{clientId}/unlock` | unlock it |
+| `DELETE clients/{clientId}` | delete it |
+
+- Every write takes the strong step-up of the existing category `service-accounts`. That's the same as making a token
+  for the account; no new category.
+- The OpenAPI document (`docs/openapi/abpguard.json`) gets them, and the token endpoint's new grant is noted in
+  `docs/upgrading.md`.
+
+**@abpjs/ui (guard area): a `ServiceClientsPanel`** for a service account's page, beside its tokens:
+- **The list:** each client's name, client ID, access and limits, when made, when last used and from where, the secret's
+  prefix, and "the previous secret works until …" or "locked until …".
+- **New client** and **New secret** show the secret once, with a copy button. The ID and the token address are given
+  with it, so the person on the other end has everything in one place.
+- **End previous secret**, **Unlock** and **Delete**, each confirmed. Delete says the servers using it stop within a few
+  seconds.
+
+@abpjs/ui has no service-accounts screen yet. Hosts put the panel on their own page until one moves there; that move is
+separate work. The texts go into all of the area's languages in the same change.
+
+## Data
+
+One table, `guard.service_clients`, in Guard's own context (migration `ServiceClients`):
+- `id`, `account_id`, `name`, `client_id` (unique), `application_id` (OpenIddict's);
+- `secret_hash` and `secret_prefix`, `secret_made_at`;
+- `previous_secret_hash` and `previous_secret_ends_at`;
+- `access`, `resource_ids` (jsonb) and `tools` (jsonb);
+- `created_at`, `created_by`;
+- `last_used_at` and `last_used_from`;
+- `failed_count`, `failed_since` and `locked_until`.
+
+**Personal data.** `created_by` is a person, so the privacy map lists it with the other admin-made records. The last
+address used is the client server's, not a person's.
+
+## Not in this release
+
+- **Private-key JWT client authentication** (RFC 7523), a client proving itself with a key instead of a secret. The
+  table leaves room for a key, but a secret in the holder's own kept secrets is enough for the marketplace now.
+- **Clients registering themselves** (dynamic registration stays for public apps only).
+- **Self-rotation by the client** (RFC 7592). A host that wants a holder to replace its own secret builds it on
+  `IServiceClients`. Guard doesn't give a stolen secret the means to lock out the real holder.
+
+## Packages and order
+
+- No new package ID: it all lives in AbpGuard, AbpGuard.Contracts and AbpGuard.HttpApi, so the nuget.org glob is
+  unchanged.
+- **Files it touches that 0.10.0 may also touch:**
+  - the Guard context and its model snapshot;
+  - `AbpGuardModule.cs` (the grant and handlers);
+  - `AccountSessions.cs`;
+  - `TokensController.cs`;
+  - the OpenAPI document;
+  - `CHANGELOG.md`.
+
+  So it waits for 0.10.0 on main.
+- Built in this order:
+  1. the table, the secrets and `IServiceClients`, with tests;
+  2. the grant and the handlers, with tests on Postgres through the real token endpoint;
+  3. the admin endpoints and OpenAPI;
+  4. the panel in @abpjs/ui;
+  5. the changelog and upgrading notes.
+
+  The release follows the user's go.
