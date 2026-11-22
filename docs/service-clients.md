@@ -1,12 +1,12 @@
 # Service clients (AbpGuard 0.11.0): design for review
 
-Status: **draft, reviewed by Toda Enterprise (22 Nov: the secret check moved to the application manager; audit, token rows, rate limit, merges, app lists); Toda Dev to read** (22 Nov 2026). No code yet; it's built on main after
+Status: **draft, reviewed once (22 Nov: the secret check moved to the application manager; audit, token rows, rate limit, merges, app lists); a second review to come** (22 Nov 2026). No code yet; it's built on main after
 0.10.0 lands.
 
 ## Why
 
-A host sometimes has to let another server act as one of its service accounts for as long as the link lasts. The
-marketplace is the first: each Toda site that connects downloads plugins as its company's site account, long after the
+A host sometimes has to let another server act as one of its service accounts for as long as the link lasts. A plugin
+marketplace is the first: each site that connects downloads plugins as its company's site account, long after the
 admin who connected it has left. Personal tokens don't fit. They are long-lived bearer secrets with an expiry the
 holder can't renew, and they go out in every request. What fits is OAuth's client credentials:
 - a client ID and a secret, kept by the server that holds them and sent only to the token endpoint;
