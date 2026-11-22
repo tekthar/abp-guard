@@ -1,6 +1,6 @@
 # Service clients (AbpGuard 0.11.0): design for review
 
-Status: **draft, reviewed once (22 Nov: the secret check moved to the application manager; audit, token rows, rate limit, merges, app lists); a second review to come** (22 Nov 2026). No code yet; it's built on main after
+Status: **draft, reviewed twice (22 Nov: the secret check moved to the application manager; audit, token rows, rate limit, merges, app lists; then the limit claims in the form ActingContext reads, client tokens with apps off, atomic counters, the rate limit counted from token rows, the amr note)** (22 Nov 2026). No code yet; it's built on main after
 0.10.0 lands.
 
 ## Why
@@ -39,8 +39,16 @@ body, both as OAuth allows. `scope` is optional. The only scope given is the API
 
 **The token:**
 - The subject (`sub`) is the service account, so the host's rights apply as for any of its tokens.
-- It also carries `name`, `display_name`, the client's ID (`client_id`), and the client's access and limits, under the
-  claims app tokens already use (`GuardNames.TokenClaim`, `TokenAccessClaim`).
+- It also carries `name`, `display_name` and the client's ID (`client_id`, its own claim).
+- **The client's access and limits go under the claims `ActingContext` already reads, in the form it reads them**
+  (review, 22 Nov). `ActingContext` applies a token's limits only when `GuardNames.TokenClaim` parses as a Guid. Any
+  other value there would let a read-only client write, with no resource or tool limits. So:
+  - `TokenClaim` is the client row's `Id`, a Guid, never `svc_…`;
+  - `TokenAccessClaim` is `read` or `write`;
+  - each resource is one `TokenProjectClaim`, and each tool one `TokenToolClaim`, as personal tokens' are.
+
+  There's no new claim for limits. A test proves it: a read-only client limited to one resource is refused a write,
+  and refused another resource.
 - Its `amr` is `["client"]`. It has no `auth_time` and no strong-time claim, so **a service client never passes a
   step-up**. A host that wants a client to do something sensitive builds that on purpose, through
   `IServiceClients` below.
@@ -58,6 +66,9 @@ a wrong secret:**
      server, so a client shared by up to about ten replicas fits.
    - Past the limit the answer is `invalid_client`, like any other refusal, and the first refusal in an hour is
      audited.
+   - **What it counts:** the client's application's `oidc_tokens` rows made in the last hour. That's exact across
+     servers and survives restarts, where an in-memory counter would allow 60 per replica. It needs an index on
+     `oidc_tokens (application_id, creation_date)`, added by the same migration.
 
 **What goes in the security log, and what doesn't** (review, 22 Nov: one row per token would be 144 a day per client):
 - **Audited:**
@@ -91,6 +102,11 @@ a wrong secret:**
   never checked.
 - The grant is enabled with `AllowClientCredentialsFlow()` only while the feature is on, as the code flow already is
   for apps.
+- **Apps switched off don't stop service clients.** The validation handler that refuses tokens carrying `TokenClaim`
+  while `Features.OAuthApps` is off would otherwise refuse every client token too. It skips tokens whose `amr` is
+  `client`, and the service-client check below stops those instead. A test runs with apps off and clients on.
+- **Their own validation check.** A client token is refused when the feature is off, its client is deleted or locked,
+  or its account isn't active.
 - **Token rows.** Each token is an `oidc_tokens` row. Guard's retention prunes client-credentials tokens a day after
   they expire (`Guard:ServiceClients:TokenRetention`), not the month it keeps people's. Otherwise each client would
   leave about 4,300 rows behind.
@@ -127,6 +143,9 @@ a wrong secret:**
 - **Lockout is per client, never per account.** 10 wrong secrets in 15 minutes lock the client for 15 minutes
   (`Guard:ServiceClients:Lockout`). It's audited, and an admin may unlock it sooner. An unknown client ID counts against
   the caller's address, as a wrong password does.
+  - Several servers share one client, so each counter changes in one atomic update with its condition in the `WHERE`
+    (`ExecuteUpdate`), never read-modify-write. Two wrong secrets at once count as two. This covers `failed_count`,
+    `failed_since` and `locked_until`, and `last_used_*` (written only when over a minute old).
 
 ## For the host: `IServiceClients` (AbpGuard.Contracts)
 
@@ -184,6 +203,8 @@ marketplace's `LinkedSite` follows its client's deletion.
   for the account; no new category.
 - The OpenAPI document (`docs/openapi/abpguard.json`) gets them, and the token endpoint's new grant is noted in
   `docs/upgrading.md`.
+  - The notes also give the new `amr` value `client`, for hosts with their own `amr` checks. A client token carries
+    neither `pwd` nor `mfa`, which is intended, but a host should know.
 
 **@abpjs/ui (guard area): a `ServiceClientsPanel`** for a service account's page, beside its tokens:
 - **The list:** each client's name, client ID, access and limits, when made, when last used and from where, the secret's
