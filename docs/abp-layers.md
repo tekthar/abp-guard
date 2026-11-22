@@ -25,6 +25,16 @@ Connections (`AbpConnections`, since 0.8.0) are a module whose tables live in th
 | `*.EntityFrameworkCore` | `AbpConnections`: `IConnectionsDbContext` and `ConfigureConnections`, for the host's context (`ReplaceDbContext`) and its migrations |
 | `*.HttpApi` | `AbpConnections.HttpApi`: `ConnectionsController` under `api/connections`, and `IConnectionRights` |
 
+Notices (`AbpNotify`, since 0.10.0) are a module whose tables live in the host's own context too, on AbpConnections:
+
+| ABP's layer | In AbpNotify |
+|---|---|
+| `*.Domain.Shared` | `AbpNotify`: `NoticeChoices`, `DigestFrequencies`, `DevicePlatforms`, `NotifyOptions`, `NoticeOptions`, `NoticeEventOptions`; `AbpNotify.Contracts`: `NotifyTemplateKinds` |
+| `*.Domain` | `AbpNotify`: the entities (`Notice`, `NotificationSettings`, `ChannelAddress`, `ChannelTarget`, `PersonDevice`…), `NoticeStore`, `NoticeSender`, `ChannelAddressBook`, `DeviceBook`, `ChannelTargetStore`, and the Slack, Teams and push channels |
+| `*.Application.Contracts` | `AbpNotify.Contracts`: the channel contract (`INotifyChannel`, `IPersonalNotifyChannel`, `NotifyDelivery`, `INotifyAddresses`, `INotifyChannels`) and the messenger (`INotifyMessenger`, `NotifyMessage`); `AbpNotify`: the views and the other seams (`INotifyPeople`, `INoticeDigests`, `INoticeBroadcast`, `IPushMessages`) |
+| `*.EntityFrameworkCore` | `AbpNotify`: `INotifyDbContext` and `ConfigureNotify`, for the host's context (`ReplaceDbContext`) and its migrations |
+| `*.HttpApi` | `AbpNotify.HttpApi`: the controllers under `api/notify`, and `INotifyRights` |
+
 ## What works the ABP way
 
 - **Modules:** `AbpGuardModule`, `AbpGuardHttpApiModule` and `AbpGuardActingModule`, with `[DependsOn]` on ABP's own

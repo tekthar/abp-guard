@@ -36,6 +36,10 @@ instead of writing its own security. Nothing in it assumes one product: every na
 - **Connections to outside systems** (`AbpConnections`, since 0.8.0): settings and secrets kept encrypted, OAuth sign-in
   with PKCE once for everyone or by each person with their own account, tokens refreshed one at a time on any server, and
   an outbound guard that refuses private addresses. It works without the rest of Guard.
+- **Notices** (`AbpNotify`, since 0.10.0): each person hears of each event as they chose (now, gathered after a burst,
+  in an hourly or daily digest, never in their quiet hours), by mail or a channel of theirs, with an inbox; addresses on
+  channels verified with a code; phones and push through Firebase Cloud Messaging; Slack and Teams for people and for
+  teams' channels. The application renders and sends; a plugin adds a channel with `AbpNotify.Contracts` alone.
 
 Guard keeps its tables in the `guard` schema of the host's database, or in a database of its own.
 
@@ -51,6 +55,9 @@ On [nuget.org](https://www.nuget.org/packages?q=AbpGuard):
 | `AbpGuard.HttpApi` | The API (since 0.5.0): sign-in and sessions, OpenIddict's `/connect/*`, and `api/guard/*`; `AbpGuardHttpApiModule` brings `AbpGuardModule`. |
 | `AbpConnections` | Connections to outside systems (since 0.8.0): the tables' model for the host's own context, `ConnectionManager`, the kinds' interfaces, and the outbound guard. |
 | `AbpConnections.HttpApi` | Connections over HTTP under `api/connections` (since 0.8.0); `AbpConnectionsHttpApiModule` brings `AbpConnectionsModule`. |
+| `AbpNotify.Contracts` | The channel contract and the messenger (since 0.10.0), for whoever adds a channel, a plugin among them. Nothing but .NET. |
+| `AbpNotify` | Notices (since 0.10.0), on AbpConnections: the tables' model for the host's own context, the store, the sender, people's addresses, phones and push, Slack and Teams. |
+| `AbpNotify.HttpApi` | Notices over HTTP under `api/notify` (since 0.10.0); `AbpNotifyHttpApiModule` brings `AbpNotifyModule`. |
 
 Coming from ABP's module template? [Where ABP's layers are in this repository](docs/abp-layers.md).
 
@@ -233,6 +240,86 @@ public class MyDbContext(DbContextOptions<MyDbContext> options) : AbpDbContext<M
   `Network:AllowedPrivateHosts` lists the host. When `Network:AllowedHosts` lists any hosts, it reaches only those
   (`*.example.com` matches subdomains). Give your own clients the same rules with `.RefusePrivateAddresses()`. The
   refusal names `OutboundGuard.Caller` ("this server" by default).
+
+## Notices
+
+`AbpNotify` tells people of what happens in an application, as each of them chose, and keeps what it told them in an
+inbox. It sends nothing itself: the application renders each message from its own templates, in the person's language,
+and sends and logs it. AbpNotify decides when and how, and to whom. It needs AbpConnections (Slack, Teams and push
+connect through it), not the rest of Guard.
+
+```csharp
+[DependsOn(typeof(AbpNotifyHttpApiModule))]   // or AbpNotifyModule, for the services without the API
+public class MyHostModule : AbpModule
+{
+    public override void ConfigureServices(ServiceConfigurationContext context)
+    {
+        context.Services.AddAbpDbContext<MyDbContext>(o =>
+        {
+            o.ReplaceDbContext<IConnectionsDbContext>();
+            o.ReplaceDbContext<INotifyDbContext>();
+        });
+        context.Services.AddTransient<INotifyMessenger, MyMessenger>();    // renders a template for each recipient and sends it
+        context.Services.AddTransient<INotifyPeople, MyPeople>();          // names, emails, languages, time zones
+        context.Services.AddTransient<INoticeDigests, MyDigests>();        // the model a digest is rendered with
+        context.Services.AddTransient<INotifyChannel, MyMailChannel>();    // key "email"
+        Configure<NoticeEventOptions>(o => o.Add(["status", "mentioned"])); // the events people choose for
+    }
+}
+
+public class MyDbContext(DbContextOptions<MyDbContext> options)
+    : AbpDbContext<MyDbContext>(options), IConnectionsDbContext, INotifyDbContext
+{
+    // The DbSets of both interfaces (Connections, ConnectionAccounts; Notices, NotificationSettings, ...).
+
+    protected override void OnModelCreating(ModelBuilder builder)
+    {
+        base.OnModelCreating(builder);
+        builder.ConfigureConnections("my_schema");
+        builder.ConfigureNotify("my_schema");   // notices, notification_settings, notice_site_settings, channel_addresses,
+                                                // channel_targets, channel_posts and devices, in your migrations
+    }
+}
+```
+
+A module tells people of an event by claiming a notice (`NoticeStore.ClaimAsync`): once per event and person, so an
+event heard twice tells them once. The sender does the rest.
+
+- **The sender** runs on every server and looks every second. Each notice is claimed before it's sent, so two servers
+  never send one twice. What's to be told now goes at once, but what follows within the site's window
+  (`Notices:WindowSeconds`, 120) waits and goes together; a notice meant to go alone (a mention) goes at once. Past
+  `Notices:MailsPerHour` (30) a person's notices wait for their digest. Digests come hourly, or daily at the person's
+  hour, in their time zone (the site's when they chose none). Nothing goes in their quiet hours. A site admin's settings
+  (`api/notify/settings`) replace the configuration's. Give `INoticeBroadcast` your servers' messaging to wake the
+  others at once.
+- **The messenger** (`INotifyMessenger`, in `AbpNotify.Contracts`) is the application's: a template's key, recipients
+  (a person, or an address on the message's channel), a model, a channel (the mail channel when none), and what it's
+  about. The templates it's asked for: a notice's own, `notice.digest` for several or a digest
+  (`NotifyOptions.DigestTemplate`), a template's `.message` form for a chat channel or a phone
+  (`NotifyOptions.ShortSuffix`), and `channel.code` for a code. A message marked `Secret` (a code) is sent now and once,
+  and its text isn't kept.
+- **Channels** (`INotifyChannel`, and `IPersonalNotifyChannel` for one that reaches people one by one) find a person's
+  address and deliver what the application rendered. By default every `INotifyChannel` registered is offered under its
+  `Key`. Channels that come and go, such as a plugin's, come from your own `INotifyChannels`, which leases them while
+  they're used. Someone who hears by a chat channel gets the short form there, and the mail when the channel can't reach
+  them. Their digest comes by mail.
+- **Addresses** on channels people type (a phone number) are verified with a six-digit code. It's kept hashed and works
+  for 10 minutes and five tries. A person may ask for one a minute, and one address gets codes for three other people
+  an hour at most.
+  A channel that finds people itself (Slack, by their email) keeps what it found as verified.
+- **Phones and push:** the application's app registers its phone's token (`api/notify/me/devices`), ten phones a person
+  at most. The `fcm` connection kind takes a Firebase project's service account key and pushes through FCM's HTTP v1
+  API. A phone FCM says is gone is forgotten. What a push says and carries is `IPushMessages`: by default the message's
+  subject and text, and the notice's id as `noticeId`.
+- **Slack and Teams** are connection kinds (`slack`, a bot token; `teams`, a channel's incoming webhook). Slack reaches
+  people, found by their email. Teams' channels (`api/notify/targets`) belong to the site or to a scope, and post through
+  a Slack or Teams connection of that scope or the site's, once per event (`ChannelTargetStore.PostOnceAsync`). A
+  connection isn't removed while a team's channel posts through it.
+- **Who may manage** the site's settings, its channels and a scope's teams' channels is `INotifyRights`. By default
+  site admins (`GuardPolicies.Admin`) manage the site's, and a scope's need your own rights.
+- **The outbound guard:** Slack, Teams and FCM call out with `NotifyOptions.HttpClientName` (`Notify`), which refuses
+  private addresses as connections do. `NotifyOptions.ApplicationName` is what the application calls itself in their
+  texts ("this server" by default).
 
 ## Build and test
 
