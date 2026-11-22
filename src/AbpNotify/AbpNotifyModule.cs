@@ -17,7 +17,8 @@ namespace AbpNotify;
 /// mail channel among the <see cref="INotifyChannel"/>s (key <see cref="NotifyOptions.MailChannel"/>). Its modules add
 /// the events people choose for (<see cref="NoticeEventOptions"/>). The sender runs on every server; the site's defaults
 /// are read from <c>Notices</c> (<see cref="NoticeOptions"/>). Slack, Teams and push call out with
-/// <see cref="NotifyOptions.HttpClientName"/>, guarded by AbpConnections' outbound guard, with a 30-second timeout.
+/// <see cref="NotifyOptions.HttpClientName"/>, guarded by AbpConnections' outbound guard, following no redirects, with a
+/// 30-second timeout. A host that names a client of its own there gives that client the guard itself.
 /// </summary>
 [DependsOn(typeof(AbpConnectionsModule))]
 public class AbpNotifyModule : AbpModule
@@ -29,7 +30,9 @@ public class AbpNotifyModule : AbpModule
         context.Services.TryAddTransient<IPushMessages, PlainPushMessages>();
         context.Services.AddOptions<NotifyOptions>();
         context.Services.Configure<NoticeOptions>(context.Services.GetConfiguration().GetSection("Notices"));
-        context.Services.AddHttpClient(new NotifyOptions().HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(30)).RefusePrivateAddresses();
+        // What these calls carry is for the address typed alone (a webhook's text, a push): a redirect is an answer, not a
+        // second address to send it to.
+        context.Services.AddHttpClient(new NotifyOptions().HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(30)).RefusePrivateAddresses(followRedirects: false);
         context.Services.AddHostedService<NoticeSender>();
     }
 }

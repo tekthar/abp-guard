@@ -236,20 +236,33 @@ public class Notice : Entity<Guid>
 
 /// <summary>
 /// A person's address on a channel other than email: a phone number for SMS, a chat member. Only a verified one is
-/// used; one people type is verified with a code the channel sends to it first.
+/// used; one people type is verified with a code the channel sends to it first, and a verified address keeps working
+/// until the new one is.
 /// </summary>
 public class ChannelAddress
 {
     public Guid AccountId { get; set; }
     public string Channel { get; set; } = "";
+
+    /// <summary>The address in use once verified; before the first is, the one typed ("" when none).</summary>
     public string Address { get; set; } = "";
     public DateTime? VerifiedAt { get; set; }
 
-    /// <summary>The code waiting to be typed back (hashed), until when, and how many wrong tries there were.</summary>
+    /// <summary>The address a code was sent to, waiting to be verified.</summary>
+    public string? PendingAddress { get; set; }
+
+    /// <summary>
+    /// The code waiting to be typed back, kept protected (Data Protection, <see cref="ChannelAddressBook.CodePurpose"/>),
+    /// until when, and how many wrong tries there were.
+    /// </summary>
     public string? CodeHash { get; set; }
 
     public DateTime? CodeExpiresAt { get; set; }
     public int CodeTries { get; set; }
+
+    /// <summary>When codes were sent for this channel in the last day: a code costs the site a message.</summary>
+    public List<DateTime> CodesSentAt { get; set; } = [];
+
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
 
@@ -415,7 +428,16 @@ public static class NotifyModel
             b.HasKey(x => new { x.AccountId, x.Channel });
             b.Property(x => x.Channel).HasMaxLength(200);
             b.Property(x => x.Address).HasMaxLength(200).IsRequired();
-            b.Property(x => x.CodeHash).HasMaxLength(64);
+            b.Property(x => x.PendingAddress).HasMaxLength(200);
+            b.Property(x => x.CodeHash).HasMaxLength(500);
+            JsonSerializerOptions times = new(JsonSerializerDefaults.Web);
+            b.Property(x => x.CodesSentAt).HasColumnType("jsonb").HasDefaultValueSql("'[]'::jsonb").HasConversion(
+                v => JsonSerializer.Serialize(v, times),
+                v => JsonSerializer.Deserialize<List<DateTime>>(v, times) ?? new List<DateTime>(),
+                new ValueComparer<List<DateTime>>(
+                    (a, c) => a!.SequenceEqual(c!),
+                    v => v.Aggregate(0, (h, t) => HashCode.Combine(h, t)),
+                    v => new List<DateTime>(v)));
         });
         builder.Entity<ChannelTarget>(b =>
         {

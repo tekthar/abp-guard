@@ -36,7 +36,11 @@ public sealed class NotifyOptions
     /// <summary>Added to a template's key for its short form on a chat channel; a template without one goes by mail.</summary>
     public string ShortSuffix { get; set; } = ".message";
 
-    /// <summary>The named HTTP client the chat and push channels call out with: give it the application's outbound guard.</summary>
+    /// <summary>
+    /// The named HTTP client the chat and push channels call out with. The module guards its own (<c>Notify</c>: no private
+    /// addresses, no redirects); a host that names another must give that client the guard itself
+    /// (<c>.RefusePrivateAddresses(followRedirects: false)</c>), or Slack, Teams and push call out unguarded.
+    /// </summary>
     public string HttpClientName { get; set; } = "Notify";
 
     /// <summary>What the application is called where a channel says what it does ("this server" unless it names itself).</summary>

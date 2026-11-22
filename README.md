@@ -303,10 +303,11 @@ event heard twice tells them once. The sender does the rest.
   `Key`. Channels that come and go, such as a plugin's, come from your own `INotifyChannels`, which leases them while
   they're used. Someone who hears by a chat channel gets the short form there, and the mail when the channel can't reach
   them. Their digest comes by mail.
-- **Addresses** on channels people type (a phone number) are verified with a six-digit code. It's kept hashed and works
-  for 10 minutes and five tries. A person may ask for one a minute, and one address gets codes for three other people
-  an hour at most.
-  A channel that finds people itself (Slack, by their email) keeps what it found as verified.
+- **Addresses** on channels people type (a phone number) are verified with a six-digit code. It's kept protected with
+  the application's Data Protection keys (`AbpNotify.ChannelCodes.v1`) and works for 10 minutes and five tries; spent
+  tries stay spent for those ten minutes. A person may ask for one a minute, five an hour and ten a day on a channel,
+  and one address gets codes for three other people an hour at most. A verified address keeps working until the new
+  one is verified. A channel that finds people itself (Slack, by their email) keeps what it found as verified.
 - **Phones and push:** the application's app registers its phone's token (`api/notify/me/devices`), ten phones a person
   at most. The `fcm` connection kind takes a Firebase project's service account key and pushes through FCM's HTTP v1
   API. A phone FCM says is gone is forgotten. What a push says and carries is `IPushMessages`: by default the message's
@@ -318,8 +319,9 @@ event heard twice tells them once. The sender does the rest.
 - **Who may manage** the site's settings, its channels and a scope's teams' channels is `INotifyRights`. By default
   site admins (`GuardPolicies.Admin`) manage the site's, and a scope's need your own rights.
 - **The outbound guard:** Slack, Teams and FCM call out with `NotifyOptions.HttpClientName` (`Notify`), which refuses
-  private addresses as connections do. `NotifyOptions.ApplicationName` is what the application calls itself in their
-  texts ("this server" by default).
+  private addresses as connections do and follows no redirects. A host that names a client of its own there gives it
+  the guard itself (`.RefusePrivateAddresses(followRedirects: false)`). `NotifyOptions.ApplicationName` is what the
+  application calls itself in their texts ("this server" by default).
 
 ## Build and test
 

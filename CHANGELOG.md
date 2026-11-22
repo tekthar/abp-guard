@@ -11,7 +11,8 @@ change the API.
 - **AbpNotify**, on AbpConnections: notices as each person chose (now, gathered after a burst, in an hourly or daily
   digest, never in their quiet hours), each claimed before it's sent so two servers never send it twice, and by a chat
   channel first with mail when chat can't reach the person; an inbox, read and unread; people's addresses on channels,
-  a typed one verified with a code sent once as a secret; phones and push through Firebase Cloud Messaging (the `fcm`
+  a typed one verified with a code sent once as a secret (kept protected, five an hour and ten a day at most, the
+  verified address working until the new one is); phones and push through Firebase Cloud Messaging (the `fcm`
   connection kind); Slack and Teams (the `slack` and `teams` kinds) for people and for teams' channels, which post once
   per event and keep their connection from being removed. The tables live in the host's own context
   (`ConfigureNotify`, `INotifyDbContext`), under the names it gives them. The host renders and sends
