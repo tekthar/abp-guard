@@ -304,7 +304,8 @@ event heard twice tells them once. The sender does the rest.
   they're used. Someone who hears by a chat channel gets the short form there, and the mail when the channel can't reach
   them. Their digest comes by mail.
 - **Addresses** on channels people type (a phone number) are verified with a six-digit code. It's kept protected with
-  the application's Data Protection keys (`AbpNotify.ChannelCodes.v1`) and works for 10 minutes and five tries; spent
+  the application's Data Protection keys (`AbpNotify.ChannelCodes.v1`; every server needs the same key ring, or a code
+  sent from one fails on another) and works for 10 minutes and five tries; spent
   tries stay spent for those ten minutes. A person may ask for one a minute, five an hour and ten a day on a channel,
   and one address gets codes for three other people an hour at most. A verified address keeps working until the new
   one is verified. A channel that finds people itself (Slack, by their email) keeps what it found as verified.
