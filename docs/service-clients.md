@@ -1,6 +1,6 @@
 # Service clients (AbpGuard 0.11.0): design for review
 
-Status: **draft, for review by Toda Dev and Toda Enterprise** (22 Nov 2026). No code yet; it's built on main after
+Status: **draft, reviewed by Toda Enterprise (22 Nov: the secret check moved to the application manager; audit, token rows, rate limit, merges, app lists); Toda Dev to read** (22 Nov 2026). No code yet; it's built on main after
 0.10.0 lands.
 
 ## Why
@@ -53,25 +53,47 @@ a wrong secret:**
 2. The client exists, isn't deleted and isn't locked out.
 3. The secret matches the current hash, or the previous one while its overlap lasts.
 4. The account is active, a service account, not an agent's, and not merged.
-5. The client's rate limit isn't spent: 30 tokens an hour by default (`Guard:ServiceClients:TokensPerHour`). A server
-   asks about 6 an hour.
+5. The client's rate limit isn't spent: 60 tokens an hour by default (`Guard:ServiceClients:TokensPerHour`).
+   - A server should keep its token until shortly before it expires and only then ask again. That's about 6 an hour per
+     server, so a client shared by up to about ten replicas fits.
+   - Past the limit the answer is `invalid_client`, like any other refusal, and the first refusal in an hour is
+     audited.
 
-**Each token issued is audited** as `ServiceClientSignIn`: the account, the client, the address, and whether the previous
-secret was used. A host can see who still uses the old one before the overlap ends.
+**What goes in the security log, and what doesn't** (review, 22 Nov: one row per token would be 144 a day per client):
+- **Audited:**
+  - every admin or host change (made, new secret, previous secret ended, unlocked, deleted);
+  - the first token after a new secret;
+  - any token taken with the previous secret, so a host can see who hasn't switched before the overlap ends;
+  - the first token from an address the client hasn't used before (the last 5 addresses are kept on the row);
+  - lockouts, and the first rate-limit refusal in an hour.
+- **On the client's row instead:** routine tokens only update `last_used_at` and `last_used_from`, at most once a
+  minute.
 
 **How it fits OpenIddict (7.7):**
 - Each client also has an OpenIddict application row (confidential, permitted the token endpoint, the
   `client_credentials` grant and the API scope). OpenIddict then records each token's entry against that application,
   and the entry checks Guard already runs (`EnableTokenEntryValidation`) cover these tokens.
-- Guard keeps the secrets in its own table, not in OpenIddict's single `ClientSecret`. An event handler, ordered before
-  OpenIddict's own client-secret check, takes over for service clients:
-  - it tries the current hash, then the previous one;
-  - it counts failures toward the lockout;
-  - it marks the request authenticated, so OpenIddict's check passes it by.
+  - The application row is marked as a service client's (its type, `service-client`, in its properties). Guard's
+    lists of apps and OAuth grants, Your account's apps, dynamic registration and the consent page all skip it. The
+    application row is only ever made or changed through `IServiceClients`.
+- Guard keeps the secrets in its own table, not in OpenIddict's single `ClientSecret`. The secret check is the
+  **application manager's**. Guard replaces `OpenIddictApplicationManager<T>` (`ReplaceApplicationManager`) and
+  overrides `ValidateClientSecretAsync`. A handler ordered before OpenIddict's `ValidateClientSecret` wouldn't work:
+  7.x runs that check whatever another handler decided, and removing it would remove it for every confidential app.
+  - **For a service client's application**, the override:
+    - checks Guard's table: the current hash, then the previous one within its overlap, comparing in fixed time;
+    - refuses a locked client before comparing anything;
+    - counts a wrong secret toward the lockout, and clears the count on success.
+  - **For every other application** it defers to the base check, so the web client and confidential apps are
+    unchanged.
 
-  OpenIddict's PBKDF2 secret stays a random value nobody has.
+  The PBKDF2 `ClientSecret` OpenIddict wants on a confidential application is a random value nobody has, and it's
+  never checked.
 - The grant is enabled with `AllowClientCredentialsFlow()` only while the feature is on, as the code flow already is
   for apps.
+- **Token rows.** Each token is an `oidc_tokens` row. Guard's retention prunes client-credentials tokens a day after
+  they expire (`Guard:ServiceClients:TokenRetention`), not the month it keeps people's. Otherwise each client would
+  leave about 4,300 rows behind.
 
 ## Secrets: replacing one without stopping the servers
 
@@ -96,6 +118,12 @@ secret was used. A host can see who still uses the old one before the overlap en
   - a validation handler refuses a client token whose account isn't active, as a backstop if a revocation is missed.
 
   The clients themselves stay, so reactivating the account brings them back.
+- **Merging accounts.** A merged account never comes back, so a merge deletes the merged account's clients. Their tokens
+  are revoked and each deletion is audited, so the survivor never quietly inherits another account's credentials. A
+  host that wants the survivor to have a client makes a new one. In Guard's own merge, `created_by` moves to the
+  survivor, as the other `*By` columns do (so hosts' account-column tests stay green).
+- **Deleting an account.** 0.9.0's delete already refuses service accounts. `created_by` follows the account-deletion
+  order with the other admin-made records.
 - **Lockout is per client, never per account.** 10 wrong secrets in 15 minutes lock the client for 15 minutes
   (`Guard:ServiceClients:Lockout`). It's audited, and an admin may unlock it sooner. An unknown client ID counts against
   the caller's address, as a wrong password does.
@@ -133,7 +161,7 @@ public interface IServiceClients
 }
 ```
 
-- A name is unique within its account, at most 100 characters.
+- A name is unique within its account, compared ignoring case, at most 100 characters.
 - An account has at most 50 clients (`Guard:ServiceClients:PerAccount`).
 
 `ServiceClientChangedEto` (made, new secret, deleted) lets a host keep its own records in step. For example, the
@@ -176,7 +204,7 @@ One table, `guard.service_clients`, in Guard's own context (migration `ServiceCl
 - `previous_secret_hash` and `previous_secret_ends_at`;
 - `access`, `resource_ids` (jsonb) and `tools` (jsonb);
 - `created_at`, `created_by`;
-- `last_used_at` and `last_used_from`;
+- `last_used_at`, `last_used_from` and `recent_addresses` (jsonb, the last 5);
 - `failed_count`, `failed_since` and `locked_until`.
 
 **Personal data.** `created_by` is a person, so the privacy map lists it with the other admin-made records. The last
@@ -189,6 +217,7 @@ address used is the client server's, not a person's.
 - **Clients registering themselves** (dynamic registration stays for public apps only).
 - **Self-rotation by the client** (RFC 7592). A host that wants a holder to replace its own secret builds it on
   `IServiceClients`. Guard doesn't give a stolen secret the means to lock out the real holder.
+- **A secret-scanning pattern** for `gss_` secrets (GitHub custom patterns): the prefixes are chosen for it, and the pattern comes after the release.
 
 ## Packages and order
 
