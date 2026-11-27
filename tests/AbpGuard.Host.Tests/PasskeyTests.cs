@@ -29,6 +29,9 @@ public sealed class PasskeyTests : IAsyncLifetime
     private readonly string _mail = Path.Combine(Path.GetTempPath(), "guard-passkeys-mail-" + Guid.NewGuid().ToString("N"));
     private WebApplicationFactory<Program>? _factory;
 
+    /// <summary>An Android app the site says is its own (Guard:Passkeys:AppOrigins): its signing certificate's hash.</summary>
+    private static readonly string AndroidApp = "android:apk-key-hash:" + SoftwareAuthenticator.B64(System.Security.Cryptography.SHA256.HashData("toda-app"u8.ToArray()));
+
     public Task InitializeAsync()
     {
         Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", "Development");
@@ -43,6 +46,8 @@ public sealed class PasskeyTests : IAsyncLifetime
         // Guard's default levels: roles, security and the rest strong.
         // The default strong categories but `accounts`, so the set-up's admin, with no factor yet, makes its people.
         Environment.SetEnvironmentVariable("Guard__StepUp__Strong", "plugins,roles,security,directories,apps,service-accounts,admin-tokens,exports,backups,scripts,secrets,sites");
+        // The site's own Android app: its passkey answers carry this origin.
+        Environment.SetEnvironmentVariable("Guard__Passkeys__AppOrigins", AndroidApp);
         _factory = new WebApplicationFactory<Program>();
         return Task.CompletedTask;
     }
@@ -59,6 +64,7 @@ public sealed class PasskeyTests : IAsyncLifetime
             Environment.SetEnvironmentVariable($"Guard__Features__{feature}", null);
         }
 
+        Environment.SetEnvironmentVariable("Guard__Passkeys__AppOrigins", null);
         NpgsqlConnection.ClearAllPools();
         await using NpgsqlConnection connection = new($"{Server};Database=postgres");
         await connection.OpenAsync();
@@ -126,6 +132,15 @@ public sealed class PasskeyTests : IAsyncLifetime
 
         // A challenge is good once.
         await AssertErrorAsync(await SendAsync(browser, csrf, HttpMethod.Post, "/api/guard/session/step-up", new { method = "passkey", credential = phone.Assert(asked) }),
+            HttpStatusCode.BadRequest, "passkey_rejected");
+
+        // The site's own Android app answers for the passkey; another app's origin is refused.
+        JsonElement fromApp = await OptionsAsync(browser, csrf, "/api/guard/session/step-up/options");
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(browser, csrf, HttpMethod.Post, "/api/guard/session/step-up",
+            new { method = "passkey", credential = phone.Assert(fromApp, origin: AndroidApp) })).StatusCode);
+        JsonElement otherApp = await OptionsAsync(browser, csrf, "/api/guard/session/step-up/options");
+        await AssertErrorAsync(await SendAsync(browser, csrf, HttpMethod.Post, "/api/guard/session/step-up",
+            new { method = "passkey", credential = phone.Assert(otherApp, origin: "android:apk-key-hash:" + SoftwareAuthenticator.B64(new byte[32])) }),
             HttpStatusCode.BadRequest, "passkey_rejected");
 
         // Another origin is refused, and so is a challenge past its five minutes.

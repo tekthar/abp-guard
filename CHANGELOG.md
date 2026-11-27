@@ -6,6 +6,14 @@ change the API.
 
 ## [Unreleased]
 
+### Added
+
+- **Passkeys from a phone app** (`Guard:Passkeys:AppOrigins`): an Android app's origin
+  (`android:apk-key-hash:` and its signing certificate's SHA-256 in base64url) is taken beside the site's own origins, never
+  instead of them, so the site's passkeys answer in its own app. The relying party stays the site's domain, and the site
+  must also say the app is its own (Digital Asset Links, which the host serves). An entry of another shape is left out and
+  logged at start-up.
+
 ### Added (not packed yet)
 
 - **AbpNotify**, on AbpConnections: notices as each person chose (now, gathered after a burst, in an hourly or daily

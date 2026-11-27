@@ -63,6 +63,25 @@ public class PasskeyTests
     }
 
     [Fact]
+    public void A_phone_apps_origins_join_the_sites_and_only_an_android_apps_shape_is_taken()
+    {
+        const string app = "android:apk-key-hash:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw";
+        GuardOptions guard = new() { PublicUrl = "https://work.example.com", Passkeys = { AppOrigins = [app + ", https://not-an-app.example, android:apk-key-hash:short"] } };
+        PasskeyRelyingParty rp = Passkeys.Resolve(guard)!;
+        Assert.Equal("work.example.com", rp.Id);
+        Assert.Equal([app, "https://work.example.com"], rp.Origins.Order(StringComparer.Ordinal));
+
+        // Beside origins the host names, too; and from one comma-separated setting.
+        IConfiguration environment = new ConfigurationBuilder().AddInMemoryCollection([new("Guard:Passkeys:AppOrigins", app)]).Build();
+        PasskeyRelyingParty listed = Passkeys.Resolve(new GuardOptions { Passkeys = { RpId = "example.com", Origins = ["https://a.example.com"] } }, environment)!;
+        Assert.Equal([app, "https://a.example.com"], listed.Origins.Order(StringComparer.Ordinal));
+
+        // An app's origin alone names no site: still nothing to go by.
+        Assert.Null(Passkeys.Resolve(new GuardOptions { Passkeys = { AppOrigins = [app] } }));
+        Assert.False(Passkeys.IsAppOrigin("android:apk-key-hash:" + new string('A', 42) + "+"));
+    }
+
+    [Fact]
     public void A_challenge_is_read_from_the_client_data_or_not_at_all()
     {
         byte[] challenge = [1, 2, 3, 250, 251, 252];

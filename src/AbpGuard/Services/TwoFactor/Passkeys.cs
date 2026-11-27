@@ -97,9 +97,38 @@ public sealed class Passkeys(
             return null;
         }
 
+        // Phone apps' origins, beside the site's, never instead of them.
+        foreach (string app in AppOrigins(guard, configuration))
+        {
+            origins.Add(app);
+        }
+
         string name = guard.Passkeys.RpName is { Length: > 0 } rpName ? rpName : guard.Texts.Product();
         return new PasskeyRelyingParty(id, name, origins);
     }
+
+    /// <summary>
+    /// The phone apps' origins (<c>Guard:Passkeys:AppOrigins</c>, a list or one comma-separated value) of the one shape
+    /// a passkey's answer carries from an Android app: <c>android:apk-key-hash:</c> and a SHA-256 in base64url.
+    /// </summary>
+    public static IReadOnlyList<string> AppOrigins(GuardOptions guard, IConfiguration? configuration = null)
+    {
+        List<string> listed = [.. guard.Passkeys.AppOrigins];
+        if (listed.Count == 0 && configuration?["Guard:Passkeys:AppOrigins"] is { Length: > 0 } one)
+        {
+            listed.Add(one);
+        }
+
+        return [.. listed.SelectMany(o => o.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).Where(IsAppOrigin).Distinct(StringComparer.Ordinal)];
+    }
+
+    /// <summary>Whether an origin is an Android app's: <c>android:apk-key-hash:</c> and 32 bytes in base64url (43 characters, no padding).</summary>
+    public static bool IsAppOrigin(string origin) =>
+        origin.StartsWith(AndroidAppOrigin, StringComparison.Ordinal) && origin.Length == AndroidAppOrigin.Length + 43
+        && origin[AndroidAppOrigin.Length..].All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+
+    /// <summary>What an Android app's passkey answers carry before its signing certificate's hash.</summary>
+    public const string AndroidAppOrigin = "android:apk-key-hash:";
 
     /// <summary>
     /// The relying party; in Development with none configured, the request's own address. Elsewhere unset is an error

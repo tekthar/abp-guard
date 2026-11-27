@@ -266,6 +266,16 @@ public class AbpGuardModule : AbpModule
             context.ServiceProvider.GetRequiredService<ILogger<AbpGuardModule>>().LogError(
                 "Guard: passkeys have no relying party. Set Guard:PublicUrl, or Guard:Passkeys:RpId and Guard:Passkeys:Origins; until then no passkey can be added or used");
         }
+
+        // A phone app's origin of another shape is left out: say so, rather than refuse its passkeys without a word.
+        GuardOptions guard = context.ServiceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<GuardOptions>>().Value;
+        string? apps = guard.Passkeys.AppOrigins.Count > 0 ? string.Join(',', guard.Passkeys.AppOrigins)
+            : context.ServiceProvider.GetRequiredService<IConfiguration>()["Guard:Passkeys:AppOrigins"];
+        foreach (string origin in (apps ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(o => !Services.TwoFactor.Passkeys.IsAppOrigin(o)))
+        {
+            context.ServiceProvider.GetRequiredService<ILogger<AbpGuardModule>>().LogError(
+                "Guard:Passkeys:AppOrigins has {Origin}, which isn't an Android app's origin (android:apk-key-hash: and its certificate's SHA-256 in base64url): it's left out", origin);
+        }
     }
 }
 

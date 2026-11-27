@@ -167,6 +167,14 @@ public sealed class GuardPasskeyOptions
     /// </summary>
     public List<string> Origins { get; set; } = [];
 
+    /// <summary>
+    /// Phone apps' origins a passkey's answer may also come from, beside the site's own, each also given
+    /// comma-separated: an Android app's <c>android:apk-key-hash:</c> and its signing certificate's SHA-256 in base64url.
+    /// Never instead of the site's origins, and the relying party stays the site's domain: the site must also say the app
+    /// is its own (Digital Asset Links, which the host serves). An entry of any other shape is left out.
+    /// </summary>
+    public List<string> AppOrigins { get; set; } = [];
+
     /// <summary>The site's name the device shows. Null: the product's English name (Texts.ProductName).</summary>
     public string? RpName { get; set; }
 }
