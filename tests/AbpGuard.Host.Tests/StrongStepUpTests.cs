@@ -291,7 +291,69 @@ public sealed class StrongStepUpTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, (await Client().SendAsync(save)).StatusCode);
     }
 
+    [Fact]
+    public async Task The_phone_app_steps_up_with_a_passkey_on_its_refresh_grant()
+    {
+        await PersonAsync("uma");
+        HttpClient browser = Client();
+        string csrf = await SignInAsync(browser, "uma", Password);
+        using SoftwareAuthenticator phone = new();
+        JsonElement created = await OptionsAsync(browser, csrf, "/api/guard/me/passkeys/options");
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(browser, csrf, HttpMethod.Post, "/api/guard/me/passkeys", new { name = "Uma's phone", credential = phone.Register(created) })).StatusCode);
+        string recovery = await FirstRecoveryCodeAsync(browser, csrf);
+        Guid passkey = await FactorIdAsync(browser, "passkey");
+        await RegisterPhoneAsync();
+
+        // The phone signs in with the password and a recovery code: not a strong sign-in.
+        HttpResponseMessage asked = await Client().PostAsync("/connect/token", Form(("grant_type", "password"), ("client_id", "mobile"), ("username", "uma"),
+            ("password", Password), ("scope", "api offline_access")));
+        string ticket = JsonDocument.Parse(await asked.Content.ReadAsStringAsync()).RootElement.GetProperty("ticket").GetString()!;
+        (string access, string refresh) = await TokensAsync(await Client().PostAsync("/connect/token", Form(("grant_type", new GuardNames().SecondFactorGrantType),
+            ("client_id", "mobile"), ("ticket", ticket), ("method", "recovery"), ("code", recovery))));
+
+        // Removing the last strong factor asks a strong step-up of the phone's token.
+        await ErrorAsync(await BearerAsync(HttpMethod.Delete, $"/api/guard/me/second-factors/{passkey}", access), HttpStatusCode.Forbidden, "step_up_required");
+
+        // The phone asks for the options with its token and answers on its refresh grant: fresh, strong tokens.
+        JsonElement options = JsonDocument.Parse(await (await BearerAsync(HttpMethod.Post, "/api/guard/session/step-up/options", access)).Content.ReadAsStringAsync()).RootElement;
+        string answer = phone.Assert(options).ToJsonString();
+        (string strongAccess, string nextRefresh) = await TokensAsync(await Client().PostAsync("/connect/token", Form(("grant_type", "refresh_token"), ("client_id", "mobile"),
+            ("refresh_token", refresh), ("step_up_method", "passkey"), ("step_up_credential", answer))));
+
+        // A challenge is good once, and a browser session's challenge isn't the phone's.
+        await GrantErrorAsync(await Client().PostAsync("/connect/token", Form(("grant_type", "refresh_token"), ("client_id", "mobile"), ("refresh_token", nextRefresh),
+            ("step_up_method", "passkey"), ("step_up_credential", phone.Assert(options).ToJsonString()))), "second_factor_failed");
+        JsonElement sessions = await OptionsAsync(browser, csrf, "/api/guard/session/step-up/options");
+        await GrantErrorAsync(await Client().PostAsync("/connect/token", Form(("grant_type", "refresh_token"), ("client_id", "mobile"), ("refresh_token", nextRefresh),
+            ("step_up_method", "passkey"), ("step_up_credential", phone.Assert(sessions).ToJsonString()))), "second_factor_failed");
+
+        // The strong token does what the first couldn't.
+        Assert.Equal(HttpStatusCode.NoContent, (await BearerAsync(HttpMethod.Delete, $"/api/guard/me/second-factors/{passkey}", strongAccess)).StatusCode);
+    }
+
     // ---- helpers ----
+
+    private async Task<HttpResponseMessage> BearerAsync(HttpMethod method, string path, string accessToken)
+    {
+        using HttpRequestMessage request = new(method, path) { Content = method == HttpMethod.Get ? null : JsonContent.Create(new { }) };
+        request.Headers.Authorization = new("Bearer", accessToken);
+        return await Client().SendAsync(request);
+    }
+
+    private static async Task<(string Access, string Refresh)> TokensAsync(HttpResponseMessage response)
+    {
+        string body = await response.Content.ReadAsStringAsync();
+        Assert.True(response.IsSuccessStatusCode, body);
+        JsonElement tokens = JsonDocument.Parse(body).RootElement;
+        return (tokens.GetProperty("access_token").GetString()!, tokens.GetProperty("refresh_token").GetString()!);
+    }
+
+    private static async Task GrantErrorAsync(HttpResponseMessage response, string error)
+    {
+        string body = await response.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(error, JsonDocument.Parse(body).RootElement.GetProperty("error").GetString());
+    }
 
     private HttpClient Client() => _factory!.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true, AllowAutoRedirect = false });
 

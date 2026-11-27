@@ -168,9 +168,9 @@ public class TokenController(AuthService auth, GuardDb guardDb, IOpenIddictToken
                 && secondFactors.AppCodeAlone)
             {
                 // The authenticator app's code alone, where the operator allows it: strong, and the password level too.
-                if (request.ClientId != options.Value.Clients.Web)
+                if (!StepsUp(request.ClientId))
                 {
-                    return Refuse($"Only {options.Value.Texts.Product()}'s own web app can ask for a step-up.", Errors.UnauthorizedClient);
+                    return Refuse($"Only {options.Value.Texts.Product()}'s own apps can ask for a step-up.", Errors.UnauthorizedClient);
                 }
 
                 string? refused = await secondFactors.StepUpWithAppCodeAsync(account.Id, stepUpCode, HttpContext.Connection.RemoteIpAddress?.ToString(), cancellationToken);
@@ -193,11 +193,45 @@ public class TokenController(AuthService auth, GuardDb guardDb, IOpenIddictToken
                 authTime = DateTimeOffset.UtcNow;
                 strongAuthTime = authTime;
             }
+            else if (request.GetParameter(StepUpParameter)?.ToString() is null && stepUpMethod == Domain.SecondFactorKinds.Passkey)
+            {
+                // A passkey alone, as a session's step-up takes it: the device, and the person by its user verification. Its
+                // challenge came from step-up/options for this sign-in (its OpenIddict authorization), good once.
+                if (!StepsUp(request.ClientId))
+                {
+                    return Refuse($"Only {options.Value.Texts.Product()}'s own apps can ask for a step-up.", Errors.UnauthorizedClient);
+                }
+
+                if (!options.Value.Features.TwoFactor || secondFactors.Disabled || refreshed.GetAuthorizationId() is not { Length: > 0 } authorization)
+                {
+                    return Refuse("The passkey wasn't accepted.", SecondFactorFailedError);
+                }
+
+                string? refused = await secondFactors.StepUpWithPasskeyAsync(account.Id, Services.TwoFactor.Passkeys.AppBinding(authorization),
+                    Credential(request.GetParameter(StepUpCredentialParameter)?.ToString()), HttpContext.Connection.RemoteIpAddress?.ToString(), cancellationToken);
+                if (refused == "too_many_attempts")
+                {
+                    if (refreshed.GetTokenId() is { } tokenId && await tokens.FindByIdAsync(tokenId, cancellationToken) is { } token)
+                    {
+                        await tokens.TryRevokeAsync(token, cancellationToken);
+                    }
+
+                    return Refuse("Too many tries: the session has ended. Sign in again.", SessionEndedError);
+                }
+
+                if (refused is not null)
+                {
+                    return Refuse("The passkey wasn't accepted.", SecondFactorFailedError);
+                }
+
+                authTime = DateTimeOffset.UtcNow;
+                strongAuthTime = authTime;
+            }
             else if (request.GetParameter(StepUpParameter)?.ToString() is { } password)
             {
-                if (request.ClientId != options.Value.Clients.Web)
+                if (!StepsUp(request.ClientId))
                 {
-                    return Refuse($"Only {options.Value.Texts.Product()}'s own web app can ask for a step-up.", Errors.UnauthorizedClient);
+                    return Refuse($"Only {options.Value.Texts.Product()}'s own apps can ask for a step-up.", Errors.UnauthorizedClient);
                 }
 
                 StepUpResult stepUp = await auth.StepUpAsync(account.Id, password, HttpContext.Connection.RemoteIpAddress?.ToString(), cancellationToken);
@@ -272,10 +306,16 @@ public class TokenController(AuthService auth, GuardDb guardDb, IOpenIddictToken
     /// <summary>The token parameter that makes a refresh a step-up, with the password.</summary>
     public const string StepUpParameter = "step_up_password";
 
-    /// <summary>With a step-up, the method of the person's second factor (<c>app</c>, <c>recovery</c>) and its code.</summary>
+    /// <summary>With a step-up, the method of the person's second factor (<c>app</c>, <c>recovery</c>, <c>passkey</c>) and its code.</summary>
     public const string StepUpMethodParameter = "step_up_method";
 
     public const string StepUpCodeParameter = "step_up_code";
+
+    /// <summary>With <c>step_up_method=passkey</c>, the device's answer (the credential's JSON), for options from <c>step-up/options</c>.</summary>
+    public const string StepUpCredentialParameter = "step_up_credential";
+
+    /// <summary>The clients that step up on the refresh grant: the host's own web app and phone app.</summary>
+    private bool StepsUp(string? clientId) => clientId is { Length: > 0 } && (clientId == options.Value.Clients.Web || clientId == options.Value.Clients.Mobile);
 
     /// <summary>The step-up's password was wrong; the session goes on.</summary>
     public const string StepUpFailedError = "step_up_failed";

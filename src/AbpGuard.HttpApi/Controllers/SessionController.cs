@@ -194,19 +194,30 @@ public class SessionController(AuthService auth, WebSessions sessions, GuardDb g
 
     /// <summary>
     /// The options for a step-up with one of the person's passkeys (the browser's <c>PublicKeyCredentialRequestOptionsJSON</c>);
-    /// its challenge is good once, for five minutes, for this session.
+    /// its challenge is good once, for five minutes, for this session. The phone app's sign-in asks here too, with its
+    /// token: its challenge belongs to that sign-in, and its answer goes on the refresh grant (step_up_method=passkey).
     /// </summary>
     [HttpPost("step-up/options")]
     [GuardFeature(nameof(GuardFeatures.TwoFactor))]
     [Authorize]
-    public async Task<IActionResult> StepUpOptions(CancellationToken cancellationToken)
+    public async Task<IActionResult> StepUpOptions([FromServices] AccountSessions accountSessions, CancellationToken cancellationToken)
     {
-        if (!Guid.TryParse(User.FindFirst(WebSessionHandler.SessionIdClaim)?.Value, out Guid sessionId))
+        string binding;
+        if (Guid.TryParse(User.FindFirst(WebSessionHandler.SessionIdClaim)?.Value, out Guid sessionId))
         {
-            return Error(400, "not_a_session", "Only a browser's session steps up here.");
+            binding = Services.TwoFactor.Passkeys.SessionBinding(sessionId);
+        }
+        else if (Acting.TokenId is null && User.GetAuthorizationId() is { Length: > 0 } authorizationId
+                 && await accountSessions.KindOfSignInAsync(authorizationId, cancellationToken) == SessionKinds.Phone)
+        {
+            binding = Services.TwoFactor.Passkeys.AppBinding(authorizationId);
+        }
+        else
+        {
+            return Error(400, "not_a_session", "Only a browser's session or the phone app steps up here.");
         }
 
-        return await secondFactors.StepUpOptionsAsync(CurrentAccountId, Services.TwoFactor.Passkeys.SessionBinding(sessionId), cancellationToken) is { } json
+        return await secondFactors.StepUpOptionsAsync(CurrentAccountId, binding, cancellationToken) is { } json
             ? Content(json, "application/json")
             : NoPasskey();
     }

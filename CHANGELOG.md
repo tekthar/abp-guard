@@ -13,6 +13,11 @@ change the API.
   instead of them, so the site's passkeys answer in its own app. The relying party stays the site's domain, and the site
   must also say the app is its own (Digital Asset Links, which the host serves). An entry of another shape is left out and
   logged at start-up.
+- **The phone app's strong step-up.** The refresh grant's step-up, until now the host's web app's alone, is the host's
+  phone app's too (`Clients.Mobile`), and takes a passkey alone: `step_up_method=passkey` with `step_up_credential`, the
+  device's answer to options from `POST api/guard/session/step-up/options`, which the phone app's sign-in now asks with
+  its token (the challenge belongs to that sign-in, good once, for five minutes). The answer is fresh tokens, strong from
+  now on. A refused passkey is `second_factor_failed`; too many tries end the sign-in (`session_ended`).
 
 ### Added (not packed yet)
 
