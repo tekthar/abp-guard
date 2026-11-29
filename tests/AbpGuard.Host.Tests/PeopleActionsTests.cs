@@ -246,10 +246,22 @@ public sealed partial class SecurityTests
         Assert.Contains("'=SUM(1,2)", csv);
         Assert.Contains("account.exported", await EventTypesAsync("account."));
 
+        // The reader's columns, headers and separator (0.10.0); a column the list doesn't have is refused.
+        export = await admin.Http.SendAsync(WithCsrf(admin, HttpMethod.Get,
+            "/api/guard/accounts/export?filter=formula&columns=displayName&columns=username&headers=" + Uri.EscapeDataString("الاسم") + "&headers=&separator=semicolon"));
+        Assert.Equal(HttpStatusCode.OK, export.StatusCode);
+        Assert.Equal("الاسم;Username\r\n'=SUM(1,2);formula\r\n", (await export.Content.ReadAsStringAsync()).TrimStart('﻿'));
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.Http.SendAsync(WithCsrf(admin, HttpMethod.Get, "/api/guard/accounts/export?columns=password"))).StatusCode);
+
         (code, body) = await admin.SendAsync(HttpMethod.Get, "/api/guard/groups/page?groupBy=kind");
         Assert.True(code == HttpStatusCode.OK, body);
         Assert.True(JsonDocument.Parse(body).RootElement.GetProperty("groups").GetArrayLength() > 0);
-        Assert.Equal(HttpStatusCode.OK, (await admin.Http.SendAsync(WithCsrf(admin, HttpMethod.Get, "/api/guard/groups/export"))).StatusCode);
+        HttpResponseMessage groupsExport = await admin.Http.SendAsync(WithCsrf(admin, HttpMethod.Get, "/api/guard/groups/export"));
+        Assert.Equal(HttpStatusCode.OK, groupsExport.StatusCode);
+        Assert.StartsWith("Name,Kind,Directory,Description\r\n", (await groupsExport.Content.ReadAsStringAsync()).TrimStart('﻿'));
+        groupsExport = await admin.Http.SendAsync(WithCsrf(admin, HttpMethod.Get, "/api/guard/groups/export?columns=name&columns=members&separator=tab"));
+        Assert.Equal(HttpStatusCode.OK, groupsExport.StatusCode);
+        Assert.StartsWith("Name\tMembers\r\n", (await groupsExport.Content.ReadAsStringAsync()).TrimStart('﻿'));
 
         (code, body) = await admin.SendAsync(HttpMethod.Get, "/api/guard/password/policy");
         Assert.True(code == HttpStatusCode.OK, body);

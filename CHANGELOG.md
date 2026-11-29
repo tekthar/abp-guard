@@ -18,6 +18,13 @@ change the API.
   device's answer to options from `POST api/guard/session/step-up/options`, which the phone app's sign-in now asks with
   its token (the challenge belongs to that sign-in, good once, for five minutes). The answer is fresh tokens, strong from
   now on. A refused passkey is `second_factor_failed`; too many tries end the sign-in (`session_ended`).
+- **A list's export as the reader asks for it** (`GET accounts/export`, `GET groups/export`, `GuardExportInput`):
+  `columns`, the list's ids in order (accounts: `username`, `displayName`, `email`, `directory`, `status`, `lastSignIn`,
+  `createdAt`; groups: `name`, `kind`, `description`, `directory`, `source`, `members`, `memberGroups`); `headers`, each
+  column's in the reader's language (a blank one is the column's own), both as repeated parameters; and `separator`,
+  `comma`, `semicolon` or `tab`. Without them a file is the one 0.9 wrote. A column the list doesn't have or asked twice,
+  headers that don't pair with the columns, one over 200 characters, or another separator is a validation error (400).
+  The security log keeps the columns and the separator.
 - **What a person does from their own account page:**
   - `POST me/emails/{id}/resend` mails the link again for an address still waiting for it. It counts with adding one,
     by the address too; a confirmed address is refused.

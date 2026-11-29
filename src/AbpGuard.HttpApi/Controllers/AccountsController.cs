@@ -70,29 +70,42 @@ public class AccountsController(GuardDb guardDb, MembershipGraph graph, AccountP
 
     /// <summary>
     /// Every account the list would show (its search, status, directory and sorting), as CSV, at most 100,000 rows. A
-    /// list of people is personal data: a step-up first, and the export is in the security log with its filters.
+    /// list of people is personal data: a step-up first, and the export is in the security log with its filters. The
+    /// reader picks the columns, their headers and the separator (0.10.0, <see cref="GuardExportInput"/>): username,
+    /// displayName, email, directory, status, lastSignIn and createdAt, all of them unless asked.
     /// </summary>
     [HttpGet("export")]
     [StepUp(StepUpCategories.Exports)]
-    public async Task<FileContentResult> Export([FromQuery] AccountPageInput input, CancellationToken cancellationToken)
+    public async Task<FileContentResult> Export([FromQuery] AccountPageInput input, [FromQuery] GuardExportInput export, CancellationToken cancellationToken)
     {
         Casl.Ability ability = await AbilityAsync(cancellationToken);
         Ensure(ability, "read", "Account");
         string? sorting = GuardPaging.Grouped(input.GroupBy, input.Sorting, "status", "directory");
         byte[] csv = await guardDb.RunAsync(async db =>
         {
+            Dictionary<Guid, string> directories = await db.Directories.ToDictionaryAsync(d => d.Id, d => d.Name, cancellationToken);
+            GuardCsvChoice<Account> choice = GuardCsv.Choose(AccountColumns(directories), export);
             List<Account> rows = await GuardPaging.Sort(Filtered(db, ability, input.Filter, input.Status, input.DirectoryId), sorting, AccountSorts(db), "username", a => a.Id)
                 .Take(GuardCsv.MaxRows).ToListAsync(cancellationToken);
-            Dictionary<Guid, string> directories = await db.Directories.ToDictionaryAsync(d => d.Id, d => d.Name, cancellationToken);
             audit.Add(db, SecurityAuditTypes.AccountsExported, new AuditTarget("Account", null, "accounts"),
-                new { filter = input.Filter, status = input.Status, directoryId = input.DirectoryId, sorting, rows = rows.Count });
+                new { filter = input.Filter, status = input.Status, directoryId = input.DirectoryId, sorting, rows = rows.Count, file = choice.Audit });
             await db.SaveChangesAsync(cancellationToken);
-            return GuardCsv.Write(["Username", "Display name", "Email", "Directory", "Status", "Last sign-in", "Created"],
-                rows.Select(a => (IReadOnlyList<string?>)[a.Username, a.DisplayName, a.MailTo ?? a.Email, directories.GetValueOrDefault(a.DirectoryId), a.Status.ToString(),
-                    GuardCsv.Time(a.LastLoginAt), GuardCsv.Time(a.CreatedAt)]));
+            return GuardCsv.Write(choice, rows);
         }, requiresNew: true, cancellationToken, isTransactional: true);
         return File(csv, "text/csv; charset=utf-8", $"accounts-{DateTime.UtcNow:yyyy-MM-dd}.csv");
     }
+
+    /// <summary>The columns an accounts export can hold, by the list's ids, in the list's order.</summary>
+    private static List<GuardCsvColumn<Account>> AccountColumns(Dictionary<Guid, string> directories) =>
+    [
+        new("username", "Username", a => a.Username),
+        new("displayName", "Display name", a => a.DisplayName),
+        new("email", "Email", a => a.MailTo ?? a.Email),
+        new("directory", "Directory", a => directories.GetValueOrDefault(a.DirectoryId)),
+        new("status", "Status", a => a.Status.ToString()),
+        new("lastSignIn", "Last sign-in", a => GuardCsv.Time(a.LastLoginAt)),
+        new("createdAt", "Created", a => GuardCsv.Time(a.CreatedAt)),
+    ];
 
     private static Dictionary<string, System.Linq.Expressions.LambdaExpression> AccountSorts(GuardDbContext db) => new(StringComparer.OrdinalIgnoreCase)
     {

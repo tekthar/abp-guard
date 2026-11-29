@@ -53,25 +53,45 @@ public class GroupsController(GuardDb guardDb, MembershipGraph graph, SecurityLo
         }, cancellationToken: cancellationToken);
     }
 
-    /// <summary>Every group the list would show (its search, directory, kind and sorting), as CSV, at most 100,000 rows; in the security log.</summary>
+    /// <summary>
+    /// Every group the list would show (its search, directory, kind and sorting), as CSV, at most 100,000 rows; in the
+    /// security log. The reader picks the columns, their headers and the separator (0.10.0, <see cref="GuardExportInput"/>):
+    /// name, kind, description, directory, source (Local or Synced), members and memberGroups (the direct counts); name,
+    /// kind, directory and description unless asked, as before.
+    /// </summary>
     [HttpGet("export")]
     [StepUp(StepUpCategories.Exports)]
-    public async Task<FileContentResult> Export([FromQuery] GroupPageInput input, CancellationToken cancellationToken)
+    public async Task<FileContentResult> Export([FromQuery] GroupPageInput input, [FromQuery] GuardExportInput export, CancellationToken cancellationToken)
     {
         string? sorting = GuardPaging.Grouped(input.GroupBy, input.Sorting, "kind", "directory");
+        GuardCsvChoice<GroupDto> choice = GuardCsv.Choose(GroupColumns, export is { Columns.Length: > 0 } ? export : WithColumns(export, ["name", "kind", "directory", "description"]));
         byte[] csv = await guardDb.RunAsync(async db =>
         {
             List<Group> rows = await GuardPaging.Sort(Filtered(db, input.Filter, input.DirectoryId, input.Kind), sorting, Sorts(db), "name", g => g.Id)
                 .Take(GuardCsv.MaxRows).ToListAsync(cancellationToken);
-            Dictionary<Guid, string> directories = await db.Directories.ToDictionaryAsync(d => d.Id, d => d.Name, cancellationToken);
             HttpContext.RequestServices.GetRequiredService<SecurityLog>().Add(db, SecurityAuditTypes.GroupsExported, new AuditTarget("Group", null, "groups"),
-                new { filter = input.Filter, directoryId = input.DirectoryId, kind = input.Kind, sorting, rows = rows.Count });
+                new { filter = input.Filter, directoryId = input.DirectoryId, kind = input.Kind, sorting, rows = rows.Count, file = choice.Audit });
             await db.SaveChangesAsync(cancellationToken);
-            return GuardCsv.Write(["Name", "Kind", "Directory", "Description"],
-                rows.Select(g => (IReadOnlyList<string?>)[g.Name, g.Kind, directories.GetValueOrDefault(g.DirectoryId), g.Description]));
+            return GuardCsv.Write(choice, await ToDtosAsync(db, rows, cancellationToken));
         }, requiresNew: true, cancellationToken, isTransactional: true);
         return File(csv, "text/csv; charset=utf-8", $"groups-{DateTime.UtcNow:yyyy-MM-dd}.csv");
     }
+
+    /// <summary>The columns a groups export can hold, by the list's ids, in the list's order.</summary>
+    private static readonly List<GuardCsvColumn<GroupDto>> GroupColumns =
+    [
+        new("name", "Name", g => g.Name),
+        new("kind", "Kind", g => g.Kind),
+        new("description", "Description", g => g.Description),
+        new("directory", "Directory", g => g.DirectoryName),
+        new("source", "Source", g => g.IsLocal ? "Local" : "Synced"),
+        new("members", "Members", g => g.DirectMemberCount.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+        new("memberGroups", "Member groups", g => g.MemberGroupCount.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+    ];
+
+    /// <summary>The export's choice with these columns: the file 0.9 wrote when the reader names none.</summary>
+    private static GuardExportInput WithColumns(GuardExportInput? export, string[] columns) =>
+        new() { Columns = columns, Headers = export?.Headers, Separator = export?.Separator };
 
     private static Dictionary<string, System.Linq.Expressions.LambdaExpression> Sorts(GuardDbContext db) => new(StringComparer.OrdinalIgnoreCase)
     {
@@ -508,10 +528,12 @@ public class GroupsController(GuardDb guardDb, MembershipGraph graph, SecurityLo
         Dictionary<Guid, int> owned = directoryGroupDirectories.Count == 0 ? [] : await db.Accounts.AsNoTracking()
             .Where(a => a.Status == AccountStatus.Active && directoryGroupDirectories.Contains(a.DirectoryId))
             .GroupBy(a => a.DirectoryId).ToDictionaryAsync(x => x.Key, x => x.Count(), cancellationToken);
+        // By group, so an export of many groups doesn't search every count for each one.
+        ILookup<Guid, (bool IsGroup, int Count)> byGroup = counts.ToLookup(c => c.GroupId, c => (c.IsGroup, c.Count));
         return groups.Select(g => new GroupDto(
                 g.Id, g.Name, g.Description, g.DirectoryId, directories.GetValueOrDefault(g.DirectoryId, "?"), g.IsLocal, IsWritable(g),
-                g.Kind == GroupKinds.Directory ? owned.GetValueOrDefault(g.DirectoryId) : counts.Where(c => c.GroupId == g.Id && !c.IsGroup).Sum(c => c.Count),
-                counts.Where(c => c.GroupId == g.Id && c.IsGroup).Sum(c => c.Count),
+                g.Kind == GroupKinds.Directory ? owned.GetValueOrDefault(g.DirectoryId) : byGroup[g.Id].Where(c => !c.IsGroup).Sum(c => c.Count),
+                byGroup[g.Id].Where(c => c.IsGroup).Sum(c => c.Count),
                 g.Kind, g.Computed, g.Attributes, g.EmailDomains, g.TwoFactor)
             {
                 Names = g.Names,
