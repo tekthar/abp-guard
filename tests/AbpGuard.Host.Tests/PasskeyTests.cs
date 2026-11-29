@@ -30,7 +30,7 @@ public sealed class PasskeyTests : IAsyncLifetime
     private WebApplicationFactory<Program>? _factory;
 
     /// <summary>An Android app the site says is its own (Guard:Passkeys:AppOrigins): its signing certificate's hash.</summary>
-    private static readonly string AndroidApp = "android:apk-key-hash:" + SoftwareAuthenticator.B64(System.Security.Cryptography.SHA256.HashData("toda-app"u8.ToArray()));
+    private static readonly string AndroidApp = "android:apk-key-hash:" + SoftwareAuthenticator.B64(System.Security.Cryptography.SHA256.HashData("the-app"u8.ToArray()));
 
     public Task InitializeAsync()
     {
