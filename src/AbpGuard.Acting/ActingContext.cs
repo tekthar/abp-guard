@@ -158,7 +158,8 @@ public sealed class ActingContext(IHttpContextAccessor http, Microsoft.Extension
             _recoveryAuthTime = DateTimeOffset.FromUnixTimeSeconds(recovery);
         }
 
-        if (Guid.TryParse(user.FindFirstValue(_names.TokenClaim), out Guid token))
+        string? tokenClaim = user.FindFirstValue(_names.TokenClaim);
+        if (Guid.TryParse(tokenClaim, out Guid token))
         {
             _tokenId = token;
             _tokenReadOnly = user.FindFirstValue(_names.TokenAccessClaim) != "write";
@@ -166,6 +167,15 @@ public sealed class ActingContext(IHttpContextAccessor http, Microsoft.Extension
             _tokenProjects = projects.Count == 0 ? null : projects;
             List<string> tools = user.FindAll(_names.TokenToolClaim).Select(c => c.Value).ToList();
             _tokenTools = tools.Count == 0 ? null : tools;
+        }
+        else if (tokenClaim is not null)
+        {
+            // A token claim that isn't an id is no token Guard made. Read as none it would carry every right the account
+            // has; instead it's a token limited to nothing: it only reads, in no resource, with no tool, and never steps up.
+            _tokenId = Guid.Empty;
+            _tokenReadOnly = true;
+            _tokenProjects = [];
+            _tokenTools = [];
         }
 
         return this;

@@ -43,6 +43,32 @@ public partial class ActingTests
     }
 
     [Fact]
+    public void A_token_claim_that_isnt_an_id_limits_the_request_to_nothing()
+    {
+        GuardNames names = new();
+        foreach (string value in new[] { "not-a-guid", "", "12345" })
+        {
+            ActingContext acting = Acting(new Claim("sub", Subject.ToString()), new Claim(names.TokenClaim, value), new Claim(names.TokenAccessClaim, "write"));
+            Assert.Equal(Subject, acting.SubjectId);
+            Assert.Equal(Guid.Empty, acting.TokenId);
+            Assert.True(acting.ReadOnly);
+            Assert.NotNull(acting.TokenProjects);
+            Assert.Empty(acting.TokenProjects);
+            Assert.NotNull(acting.TokenTools);
+            Assert.Empty(acting.TokenTools);
+        }
+
+        // A real one keeps what it says; none at all is no token.
+        Guid token = Guid.NewGuid();
+        ActingContext made = Acting(new Claim("sub", Subject.ToString()), new Claim(names.TokenClaim, token.ToString()), new Claim(names.TokenAccessClaim, "write"));
+        Assert.Equal(token, made.TokenId);
+        Assert.False(made.ReadOnly);
+        Assert.Null(made.TokenProjects);
+        Assert.Null(made.TokenTools);
+        Assert.Null(Acting(new Claim("sub", Subject.ToString())).TokenId);
+    }
+
+    [Fact]
     public void A_visitor_acts_as_no_one()
     {
         ActingContext acting = new(new HttpContextAccessor { HttpContext = new DefaultHttpContext() });

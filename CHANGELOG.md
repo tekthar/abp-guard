@@ -37,6 +37,13 @@ change the API.
   - `GET me/apps` gives each app's `lastUsedAt`: when it last got a token under the person's permission (each sign-in
     and refresh issues one), null once none is kept.
 
+### Security
+
+- **A token claim that isn't an id limits the request to nothing.** `ActingContext` read a `guard_token` claim it couldn't
+  parse as no token at all, so the request carried every right of its account. Now it's a token limited to nothing:
+  read-only, in no resource (`TokenProjects` empty), with no tool (`TokenTools` empty), and no step-up (`TokenId` is
+  `Guid.Empty`). Guard's own tokens always carry an id; this closes the gap for any other issuer of that claim.
+
 ### Added (not packed yet)
 
 - **AbpNotify**, on AbpConnections: notices as each person chose (now, gathered after a burst, in an hourly or daily
