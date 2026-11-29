@@ -79,4 +79,16 @@ public interface IServiceAccounts
 
     /// <summary>Revokes one of the service account's tokens; it stops working at once. Audited as the host's actor's.</summary>
     Task RevokeTokenAsync(Guid accountId, Guid tokenId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Deactivates a service account, an agent's included (a retired agent, say), as the admin page deactivates a person:
+    /// Inactive until activated again, whatever its directory says; what's signed in as it ends, and its tokens stop
+    /// working with it. Audited as whoever the host acts for, and told as an account changed. Nothing happens when it's
+    /// deactivated already. Refused for any account that isn't a service account, and for one merged or erased. The host
+    /// decides who may ask. There's no deleting one here: what it did keeps its name.
+    /// </summary>
+    Task<AccountInfo> DeactivateAsync(Guid accountId, CancellationToken cancellationToken = default);
+
+    /// <summary>Activates a service account deactivated here or on the admin page again, with the same rules.</summary>
+    Task<AccountInfo> ActivateAsync(Guid accountId, CancellationToken cancellationToken = default);
 }

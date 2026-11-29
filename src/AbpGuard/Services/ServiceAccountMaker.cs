@@ -12,7 +12,8 @@ namespace AbpGuard.Services;
 /// user with no password and no address, projected into an account marked as a service account, or an agent's.
 /// </summary>
 [ExposeServices(typeof(IServiceAccounts), typeof(ServiceAccountMaker))]
-public class ServiceAccountMaker(GuardDb guardDb, AccountProjector projector, SecurityLog audit, IGuardEventSink events, PersonalTokens tokens, ActingContext acting)
+public class ServiceAccountMaker(GuardDb guardDb, AccountProjector projector, SecurityLog audit, IGuardEventSink events, PersonalTokens tokens, ActingContext acting,
+    AccountSessions sessions)
     : IServiceAccounts, ITransientDependency
 {
     public async Task<AccountInfo> CreateAsync(ServiceAccountInput input, CancellationToken cancellationToken = default) =>
@@ -117,6 +118,57 @@ public class ServiceAccountMaker(GuardDb guardDb, AccountProjector projector, Se
     {
         await TokenHolderAsync(accountId, mustBeActive: false, cancellationToken);
         await tokens.RevokeAsync(tokenId, accountId, acting.SubjectId ?? accountId, cancellationToken);
+    }
+
+    public Task<AccountInfo> DeactivateAsync(Guid accountId, CancellationToken cancellationToken = default) => SetDeactivatedAsync(accountId, deactivated: true, cancellationToken);
+
+    public Task<AccountInfo> ActivateAsync(Guid accountId, CancellationToken cancellationToken = default) => SetDeactivatedAsync(accountId, deactivated: false, cancellationToken);
+
+    /// <summary>
+    /// As the admin page's deactivate and activate, for a service account alone (an agent's too, which the page leaves to
+    /// where agents are managed): the flag, the account rebuilt from it, and the events in one unit of work.
+    /// </summary>
+    private async Task<AccountInfo> SetDeactivatedAsync(Guid accountId, bool deactivated, CancellationToken cancellationToken)
+    {
+        (Account account, bool changed) = await guardDb.RunAsync(async db =>
+        {
+            Account account = await db.Accounts.FirstOrDefaultAsync(a => a.Id == accountId, cancellationToken)
+                ?? throw new Volo.Abp.Domain.Entities.EntityNotFoundException(typeof(Account), accountId);
+            if (!account.IsService)
+            {
+                throw new UserFriendlyException("Only a service account is deactivated here: a person is, on the admin page.", GuardErrorCodes.ServiceAccount);
+            }
+
+            if (account.MergedIntoId is not null || account.ErasedAt is not null)
+            {
+                throw new UserFriendlyException("This account was merged or erased: it stays as it is.", GuardErrorCodes.Conflict);
+            }
+
+            if (account.DeactivatedLocally == deactivated)
+            {
+                return (account, false);
+            }
+
+            account.DeactivatedLocally = deactivated;
+            audit.Add(db, deactivated ? SecurityAuditTypes.AccountDeactivated : SecurityAuditTypes.AccountActivated, new AuditTarget("Account", account.Id, account.Username));
+            await db.SaveChangesAsync(cancellationToken);
+            List<object> raised = await projector.RebuildAsync(db, [account.NormalizedUsername], cancellationToken);
+            await db.SaveChangesAsync(cancellationToken);
+            foreach (object e in raised)
+            {
+                await GuardEvents.PublishAsync(events, e, cancellationToken);
+            }
+
+            return (account, true);
+        }, requiresNew: true, cancellationToken, isTransactional: true);
+
+        // As the admin page's: what was signed in as it ends, and its tokens stop with the account.
+        if (deactivated && changed)
+        {
+            await sessions.EndEverywhereAsync(accountId, keepSession: null, keepAuthorization: null, "deactivated", cancellationToken);
+        }
+
+        return AccountLookup.ToInfo(account);
     }
 
     /// <summary>A service account that holds tokens: not an agent's, and active to be given one. Else not found, or refused.</summary>

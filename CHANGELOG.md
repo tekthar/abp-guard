@@ -36,6 +36,11 @@ change the API.
     logged as `privacy.erasure.withdrawn`, and they may ask again. One an admin started can't be (`erasure_started`).
   - `GET me/apps` gives each app's `lastUsedAt`: when it last got a token under the person's permission (each sign-in
     and refresh issues one), null once none is kept.
+- **`IServiceAccounts.DeactivateAsync` and `ActivateAsync`:** the host switches a service account off and on again
+  without HTTP, an agent's included (a retired agent, say), as the admin page deactivates a person. It's Inactive until
+  activated; what's signed in as it ends, and its tokens stop with it, working again once it's activated unless they
+  were revoked. Audited as whoever the host acts for, and told as an account changed. Refused for a person's account
+  and for one merged or erased. There's no deleting one: what it did keeps its name.
 
 ### Security
 
