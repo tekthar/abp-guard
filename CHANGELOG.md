@@ -41,16 +41,6 @@ change the API.
   activated; what's signed in as it ends, and its tokens stop with it, working again once it's activated unless they
   were revoked. Audited as whoever the host acts for, and told as an account changed. Refused for a person's account
   and for one merged or erased. There's no deleting one: what it did keeps its name.
-
-### Security
-
-- **A token claim that isn't an id limits the request to nothing.** `ActingContext` read a `guard_token` claim it couldn't
-  parse as no token at all, so the request carried every right of its account. Now it's a token limited to nothing:
-  read-only, in no resource (`TokenProjects` empty), with no tool (`TokenTools` empty), and no step-up (`TokenId` is
-  `Guid.Empty`). Guard's own tokens always carry an id; this closes the gap for any other issuer of that claim.
-
-### Added (not packed yet)
-
 - **AbpNotify**, on AbpConnections: notices as each person chose (now, gathered after a burst, in an hourly or daily
   digest, never in their quiet hours), each claimed before it's sent so two servers never send it twice, and by a chat
   channel first with mail when chat can't reach the person; an inbox, read and unread; people's addresses on channels,
@@ -66,8 +56,12 @@ change the API.
 - **AbpNotify.HttpApi**: `api/notify`, each person's inbox, choices, addresses and phones; the site's sending settings,
   the channels and teams' channels for whoever `INotifyRights` allows (site admins by default).
 
-The three projects aren't packed (`IsPackable` false) until the release that carries them; nuget.org's Trusted
-Publishing must take `AbpNotify*` before that tag.
+### Security
+
+- **A token claim that isn't an id limits the request to nothing.** `ActingContext` read a `guard_token` claim it couldn't
+  parse as no token at all, so the request carried every right of its account. Now it's a token limited to nothing:
+  read-only, in no resource (`TokenProjects` empty), with no tool (`TokenTools` empty), and no step-up (`TokenId` is
+  `Guid.Empty`). Guard's own tokens always carry an id; this closes the gap for any other issuer of that claim.
 
 ## [0.9.1] - 2026-11-21
 
