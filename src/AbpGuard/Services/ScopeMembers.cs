@@ -74,7 +74,7 @@ public class ScopeMembers(IEnumerable<IScopeMembership> hosts, RoleCatalog roles
         return await InOneAsync(async () =>
         {
             Guid grantId = type == PrincipalType.Anonymous
-                ? await anonymous.GiveAsync(role.Id, scopeKey, actor, ct)
+                ? await anonymous.GiveAsync(role.Id, scopeKey, actor, validUntil, ct)
                 : await roles.GrantAsync(role.Id, type, id, info.Scope, scopeKey, validUntil, actor, ct);
             GrantInfo after = await GrantAsync(scopeKey, grantId, ct);
             await host.AppliedAsync(scopeKey, change with { After = after }, ct);
@@ -102,6 +102,12 @@ public class ScopeMembers(IEnumerable<IScopeMembership> hosts, RoleCatalog roles
 
         Role role = await RoleAsync(roleKey, ct);
         DateTime? until = validUntil ?? before.ValidUntil;
+        if (sameRole && details is null && until == before.ValidUntil)
+        {
+            // Nothing to change: nothing is written, and the host isn't asked.
+            return before;
+        }
+
         ScopeMemberPrincipal principal = await PrincipalAsync(before.PrincipalType, before.PrincipalId, ct);
         ScopeMemberChange change = new(ScopeMemberChangeKind.Change, principal, before.RoleKey, roleKey, before, null, details);
         await RefuseAsync(host, scopeKey, change, ct);
@@ -112,7 +118,7 @@ public class ScopeMembers(IEnumerable<IScopeMembership> hosts, RoleCatalog roles
             {
                 await roles.RevokeAsync(before.Id, scopeKey, ct);
                 Guid id = before.PrincipalType == PrincipalType.Anonymous
-                    ? await anonymous.GiveAsync(role.Id, scopeKey, actor, ct)
+                    ? await anonymous.GiveAsync(role.Id, scopeKey, actor, until, ct)
                     : await roles.GrantAsync(role.Id, before.PrincipalType, before.PrincipalId, info.Scope, scopeKey, until, actor, ct);
                 after = await GrantAsync(scopeKey, id, ct);
             }

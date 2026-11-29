@@ -37,10 +37,13 @@ public class AnonymousGrants(GuardDb guardDb, RoleCatalog roles, IEnumerable<IGr
     }
 
     /// <summary>Gives anonymous visitors the role in the place: refused unless the place lists the role and every allow rule conforms.</summary>
-    public async Task<Guid> GiveAsync(Guid roleId, string scopeKey, Guid? actor, CancellationToken ct)
+    public Task<Guid> GiveAsync(Guid roleId, string scopeKey, Guid? actor, CancellationToken ct) => GiveAsync(roleId, scopeKey, actor, null, ct);
+
+    /// <summary>The same, with an end: the role lasts until then (a scope's members, 0.10.0).</summary>
+    public async Task<Guid> GiveAsync(Guid roleId, string scopeKey, Guid? actor, DateTime? validUntil, CancellationToken ct)
     {
         GrantScopeOption place = await CheckAsync(roleId, scopeKey, ct);
-        return await roles.GrantAsync(roleId, PrincipalType.Anonymous, GuardConstants.AnonymousId, place.Scope, place.ScopeKey, null, actor, ct);
+        return await roles.GrantAsync(roleId, PrincipalType.Anonymous, GuardConstants.AnonymousId, place.Scope, place.ScopeKey, validUntil, actor, ct);
     }
 
     /// <summary>Changes the role of a grant to anonymous visitors, in one step and with the same checks.</summary>

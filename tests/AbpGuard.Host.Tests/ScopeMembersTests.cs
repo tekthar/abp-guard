@@ -66,6 +66,13 @@ public sealed partial class SecurityTests
         (code, body) = await a.SendAsync(HttpMethod.Post, $"/api/guard/scopes/{key}/members", new { roleKey = "unit-viewer", principalType = "Anonymous" });
         Assert.True(code == HttpStatusCode.OK, body);
         Assert.Equal(GuardConstants.AnonymousId, JsonDocument.Parse(body).RootElement.GetProperty("principalId").GetGuid());
+        Guid anonymousGrant = JsonDocument.Parse(body).RootElement.GetProperty("grantId").GetGuid();
+
+        // An end for anonymous visitors is kept as asked.
+        DateTime ends = DateTime.UtcNow.AddDays(30).Date;
+        (code, body) = await a.SendAsync(HttpMethod.Put, $"/api/guard/scopes/{key}/members/{anonymousGrant}", new { roleKey = "unit-viewer", validUntil = ends });
+        Assert.True(code == HttpStatusCode.OK, body);
+        Assert.Equal(ends, JsonDocument.Parse(body).RootElement.GetProperty("validUntil").GetDateTime().ToUniversalTime());
 
         // The manager may give member and viewer only, and may not touch the manager's grant.
         Session m = await SignInOnAsync(host, "unit-boss", Password);
@@ -93,6 +100,20 @@ public sealed partial class SecurityTests
         ScopeMemberChange changed = Units.Applied.Last();
         Assert.Equal((ScopeMemberChangeKind.Change, "unit-member", "unit-viewer", samGrant, samViewer),
             (changed.Kind, changed.OldRoleKey, changed.NewRoleKey, changed.Before!.Id, changed.After!.Id));
+
+        // A new end alone is a new grant with the role kept; the old one is gone. A PUT that changes nothing writes nothing.
+        (code, body) = await m.SendAsync(HttpMethod.Put, $"/api/guard/scopes/{key}/members/{samViewer}", new { roleKey = "unit-viewer", validUntil = ends });
+        Assert.True(code == HttpStatusCode.OK, body);
+        JsonElement ended = JsonDocument.Parse(body).RootElement;
+        Guid samEnds = ended.GetProperty("grantId").GetGuid();
+        Assert.NotEqual(samViewer, samEnds);
+        Assert.Equal(("unit-viewer", ends), (ended.GetProperty("roleKey").GetString(), ended.GetProperty("validUntil").GetDateTime().ToUniversalTime()));
+        Assert.Equal(HttpStatusCode.NotFound, (await m.SendAsync(HttpMethod.Put, $"/api/guard/scopes/{key}/members/{samViewer}", new { roleKey = "unit-viewer" })).Code);
+        int told = Units.Applied.Count;
+        (code, body) = await m.SendAsync(HttpMethod.Put, $"/api/guard/scopes/{key}/members/{samEnds}", new { roleKey = "unit-viewer" });
+        Assert.Equal(samEnds, JsonDocument.Parse(body).RootElement.GetProperty("grantId").GetGuid());
+        Assert.Equal(told, Units.Applied.Count);
+        samViewer = samEnds;
 
         // The host refuses before anything is written (409), and a throw in its applied call undoes the grant.
         (code, body) = await m.SendAsync(HttpMethod.Post, $"/api/guard/scopes/{key}/members",
