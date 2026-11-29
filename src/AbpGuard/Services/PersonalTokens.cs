@@ -116,6 +116,37 @@ public class PersonalTokens(GuardDb guardDb, SecurityLog audit, IEnumerable<IGra
         return new NewPersonalTokenDto((await ToDtosAsync([token], new Dictionary<Guid, string> { [account.Id] = account.Username }, cancellationToken))[0], secret);
     }
 
+    /// <summary>
+    /// A new secret for one of an account's tokens, with its name, access, projects and tools: a new token takes its
+    /// place, and the old one is revoked at once. For a live or expired token, not a revoked one. It lives the days given,
+    /// else as long as the old one did, up to the site's limit.
+    /// </summary>
+    public async Task<NewPersonalTokenDto> RegenerateAsync(Guid tokenId, Guid accountId, int? days, CancellationToken cancellationToken = default)
+    {
+        (PersonalAccessToken old, int maxDays) = await guardDb.RunAsync(async db =>
+        {
+            PersonalAccessToken token = await db.PersonalAccessTokens.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tokenId && t.AccountId == accountId, cancellationToken)
+                ?? throw new EntityNotFoundException(typeof(PersonalAccessToken), tokenId);
+            int max = (await db.SecuritySettings.AsNoTracking().Where(s => s.Id == SecuritySettings.SingletonId).Select(s => (int?)s.TokenMaxDays)
+                .FirstOrDefaultAsync(cancellationToken)) ?? SecuritySettings.DefaultTokenMaxDays;
+            return (token, max);
+        }, cancellationToken: cancellationToken);
+        if (old.RevokedAt is not null)
+        {
+            throw new UserFriendlyException("This token was revoked, so it can't be regenerated: make a new one.", RevokedCode);
+        }
+
+        int lived = Math.Max(1, (int)Math.Round((old.ExpiresAt - old.CreatedAt).TotalDays));
+        NewPersonalTokenDto made = await CreateAsync(accountId, new CreatePersonalTokenInput(old.Name, old.Access, old.ResourceIds, days ?? Math.Min(lived, maxDays), old.Tools),
+            accountId, cancellationToken);
+        await RevokeAsync(old.Id, accountId, accountId, cancellationToken);
+        await audit.WriteAsync(SecurityAuditTypes.TokenRegenerated, new AuditTarget("Account", accountId, made.Token.Username),
+            new { token = made.Token.Id, replaced = old.Id, name = old.Name, prefix = made.Token.Prefix }, cancellationToken);
+        return made;
+    }
+
+    public const string RevokedCode = "token_revoked";
+
     /// <summary>Tokens, newest first: one account's, or every account's for site admins.</summary>
     public Task<List<PersonalTokenDto>> ListAsync(Guid? accountId, bool activeOnly, CancellationToken cancellationToken = default) =>
         guardDb.RunAsync(async db =>

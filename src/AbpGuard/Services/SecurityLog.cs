@@ -60,6 +60,9 @@ public static class SecurityAuditTypes
     public const string StepUpEndedSession = "auth.step-up.session-ended";
     public const string TokenCreated = "token.created";
     public const string TokenRevoked = "token.revoked";
+
+    /// <summary>A token's secret replaced: a new token with its settings, the old one revoked (each logged too).</summary>
+    public const string TokenRegenerated = "token.regenerated";
     public const string TokenSettingsChanged = "settings.tokens";
 
     /// <summary>A person signed out everywhere else, or an admin locked the account: its sessions ended.</summary>
@@ -120,6 +123,9 @@ public static class SecurityAuditTypes
     /// </summary>
     public const string ErasureRequested = "privacy.erasure.requested";
     public const string ErasureDeclined = "privacy.erasure.declined";
+
+    /// <summary>A person took back their erasure request while it waited.</summary>
+    public const string ErasureWithdrawn = "privacy.erasure.withdrawn";
     public const string AccountErased = "privacy.erasure.account";
     public const string AddressErased = "privacy.erasure.address";
     public const string ErasureResumed = "privacy.erasure.resumed";

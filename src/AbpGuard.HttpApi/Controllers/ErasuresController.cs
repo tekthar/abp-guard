@@ -32,6 +32,21 @@ public class ErasuresController(PersonalDataErasures erasures, SecurityLog audit
         return request;
     }
 
+    /// <summary>
+    /// Takes back the person's waiting request (204, and 204 again when nothing waits). No step-up: it keeps their data,
+    /// and asking again takes one. One that started can't be taken back (400, <c>erasure_started</c>).
+    /// </summary>
+    [HttpDelete("me/erasure-request")]
+    public async Task<NoContentResult> Withdraw(CancellationToken cancellationToken)
+    {
+        if (await erasures.WithdrawAsync(CurrentAccountId, cancellationToken) is { } withdrawn)
+        {
+            await audit.WriteAsync(SecurityAuditTypes.ErasureWithdrawn, new AuditTarget("Account", CurrentAccountId, withdrawn.About), new { withdrawn.Number }, cancellationToken);
+        }
+
+        return NoContent();
+    }
+
     // ---- admins ----
 
     [HttpGet("privacy/erasures")]

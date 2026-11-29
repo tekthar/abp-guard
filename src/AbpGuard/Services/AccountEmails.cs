@@ -227,6 +227,34 @@ public class AccountEmailService(GuardDb guardDb, IDataProtectionProvider protec
             return (mine, account);
         }, requiresNew: true, ct);
 
+        await MailLinkAsync(row, account, ct);
+        return await ListAsync(accountId, ct);
+    }
+
+    /// <summary>
+    /// Mails the link again for one of the person's addresses still waiting for it: the first went to spam, say, or is
+    /// more than three days old. The new link works for <see cref="VerifyFor"/>; an earlier one still works until then too.
+    /// </summary>
+    public async Task<AccountEmailsDto> ResendAsync(Guid accountId, Guid emailId, CancellationToken ct)
+    {
+        (AccountEmail row, Account account) = await guardDb.RunAsync(async db =>
+        {
+            AccountEmail row = await db.AccountEmails.AsNoTracking().FirstOrDefaultAsync(e => e.Id == emailId && e.AccountId == accountId, ct)
+                ?? throw new Volo.Abp.Domain.Entities.EntityNotFoundException(typeof(AccountEmail), emailId);
+            if (row.VerifiedAt is not null)
+            {
+                throw new UserFriendlyException("That address is confirmed already.");
+            }
+
+            return (row, await TargetAsync(db, accountId, ct));
+        }, cancellationToken: ct);
+
+        await MailLinkAsync(row, account, ct);
+        return await ListAsync(accountId, ct);
+    }
+
+    private async Task MailLinkAsync(AccountEmail row, Account account, CancellationToken ct)
+    {
         string token = Verifier.Protect(row.Id.ToString("N"), VerifyFor);
         await messenger.SendAsync(new GuardMessage(AddressMail.Verify, null, row.Email, account.DisplayName,
             new Dictionary<string, object?>
@@ -237,7 +265,6 @@ public class AccountEmailService(GuardDb guardDb, IDataProtectionProvider protec
                 ["link"] = $"{GuardPageOptions.Link(Site, options.Value.Pages.AddressVerify, account.Language ?? options.Value.Site.Languages.FirstOrDefault())}#token={token}",
                 ["hours"] = (int)VerifyFor.TotalHours,
             }, account.Language ?? siteDefaults.RequestLanguage, "address-verify"), ct);
-        return await ListAsync(accountId, ct);
     }
 
     /// <summary>Confirms an address from its link. Returns the address and the account's username.</summary>

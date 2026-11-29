@@ -967,6 +967,19 @@ public class MyEmailsController(AccountEmailService emails, SelfServiceLimiter l
         return await emails.AddForSelfAsync(CurrentAccountId, input.Email, cancellationToken);
     }
 
+    /// <summary>
+    /// Mails the link again for an address still waiting for it. It counts with adding one, by the address too, so it's
+    /// no way round that limit; no step-up, since it reaches only an address the person added after one.
+    /// </summary>
+    [HttpPost("me/emails/{emailId:guid}/resend")]
+    [Authorize]
+    public async Task<AccountEmailsDto> Resend(Guid emailId, CancellationToken cancellationToken)
+    {
+        string? email = (await emails.ListAsync(CurrentAccountId, cancellationToken)).Addresses.FirstOrDefault(a => a.Id == emailId)?.Email;
+        await LimitAsync("email-add", email, cancellationToken);
+        return await emails.ResendAsync(CurrentAccountId, emailId, cancellationToken);
+    }
+
     [HttpDelete("me/emails/{emailId:guid}")]
     [Authorize]
     public Task<AccountEmailsDto> Remove(Guid emailId, CancellationToken cancellationToken) => emails.RemoveAsync(CurrentAccountId, emailId, cancellationToken);

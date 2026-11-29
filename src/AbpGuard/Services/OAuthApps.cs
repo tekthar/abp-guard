@@ -25,8 +25,14 @@ public sealed record CreateOAuthAppInput(string Name, List<string> RedirectUris,
 /// <summary>What a consent page shows about an app: its name, whether it registered itself, and where it sends people back.</summary>
 public sealed record OAuthClientDto(string ClientId, string Name, string Kind, List<string> RedirectHosts);
 
-/// <summary>An app a person has allowed to act for them: which, with what access, since when.</summary>
-public sealed record OAuthGrantDto(string Id, string ClientId, string AppName, string Access, DateTimeOffset? GrantedAt);
+/// <summary>
+/// An app a person has allowed to act for them: which, with what access, since when, and when it last got a token
+/// (signing in or refreshing; null when none is kept).
+/// </summary>
+public sealed record OAuthGrantDto(string Id, string ClientId, string AppName, string Access, DateTimeOffset? GrantedAt)
+{
+    public DateTimeOffset? LastUsedAt { get; init; }
+}
 
 /// <summary>A dynamic client registration (RFC 7591) as MCP clients send it; only what Guard uses.</summary>
 public sealed record ClientRegistrationInput(
@@ -197,12 +203,34 @@ public sealed class OAuthApps(IOpenIddictApplicationManager applications, IOpenI
             }
 
             ImmutableDictionary<string, JsonElement> properties = await authorizations.GetPropertiesAsync(authorization, cancellationToken);
-            grants.Add(new OAuthGrantDto((await authorizations.GetIdAsync(authorization, cancellationToken))!, app.ClientId, app.Name,
+            string id = (await authorizations.GetIdAsync(authorization, cancellationToken))!;
+            grants.Add(new OAuthGrantDto(id, app.ClientId, app.Name,
                 properties.TryGetValue(names.Value.AppAccessProperty, out JsonElement access) ? access.GetString() ?? "read" : "read",
-                await authorizations.GetCreationDateAsync(authorization, cancellationToken)));
+                await authorizations.GetCreationDateAsync(authorization, cancellationToken))
+            {
+                LastUsedAt = await LastTokenAsync(id, cancellationToken),
+            });
         }
 
         return [.. grants.OrderByDescending(g => g.GrantedAt)];
+    }
+
+    /// <summary>
+    /// When the app last got a token under this permission: each sign-in and refresh issues one, so it's when the app was
+    /// last at work for the person. Null once none is kept (OpenIddict prunes old ones).
+    /// </summary>
+    private async Task<DateTimeOffset?> LastTokenAsync(string authorizationId, CancellationToken cancellationToken)
+    {
+        DateTimeOffset? last = null;
+        await foreach (object token in tokens.FindByAuthorizationIdAsync(authorizationId, cancellationToken))
+        {
+            if (await tokens.GetCreationDateAsync(token, cancellationToken) is { } created && (last is null || created > last))
+            {
+                last = created;
+            }
+        }
+
+        return last;
     }
 
     /// <summary>Ends a permission the person gave: the app can't refresh its tokens from now on.</summary>

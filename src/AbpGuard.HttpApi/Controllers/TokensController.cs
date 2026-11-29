@@ -46,10 +46,27 @@ public class MyTokensController(PersonalTokens tokens, GuardDb guardDb) : GuardC
         await tokens.RevokeAsync(id, CurrentAccountId, CurrentAccountId, cancellationToken);
         return NoContent();
     }
+
+    /// <summary>
+    /// A new secret for one of the person's tokens, shown once: a token with the same name, access, projects and tools
+    /// takes its place, and the old one stops working at once. The step-up is making one's. Days, if given, is the new
+    /// token's life; else the old one's, up to the site's limit. A revoked token can't be (400, <c>token_revoked</c>).
+    /// </summary>
+    [HttpPost("{id:guid}/regenerate")]
+    public async Task<NewPersonalTokenDto> Regenerate(Guid id, [FromBody] RegenerateTokenInput? input, [FromServices] StepUpGuard stepUp,
+        [FromServices] AbilityFactory abilities, CancellationToken cancellationToken)
+    {
+        bool admin = await abilities.HoldsAdminRightsAsync(CurrentAccountId, cancellationToken);
+        await stepUp.EnsureAsync(admin ? StepUpCategories.AdminTokens : StepUpCategories.Tokens, cancellationToken);
+        return await tokens.RegenerateAsync(id, CurrentAccountId, input?.Days, cancellationToken);
+    }
 }
 
 /// <summary>The longest a new token may live, in days.</summary>
 public sealed record TokenLimitsDto(int MaxDays);
+
+/// <summary>How many days a regenerated token lives; none for as long as the one it replaces did.</summary>
+public sealed record RegenerateTokenInput(int? Days);
 
 /// <summary>Every live token on the site, for site admins, who may revoke any.</summary>
 [Route("api/guard/tokens")]

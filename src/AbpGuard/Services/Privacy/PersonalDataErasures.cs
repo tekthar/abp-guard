@@ -56,6 +56,9 @@ public sealed class PersonalDataErasures(PersonalDataCatalog catalog, IGuardExte
     public const string SkippedPrefix = "skipped by ";
 
     public const string StillRunningCode = "still_running";
+
+    /// <summary>The person's request can't be taken back: an admin started the erasure.</summary>
+    public const string StartedCode = "erasure_started";
     public const string PluginsHeldCode = "plugins_held";
 
     /// <summary>How long one eraser may take before its stores are marked failed, to resume (a plugin's that hangs holds nothing else).</summary>
@@ -196,7 +199,36 @@ public sealed class PersonalDataErasures(PersonalDataCatalog catalog, IGuardExte
         return Dto(open, account.Username);
     }, requiresNew: true, ct);
 
-    /// <summary>The person's latest request, for the You page: waiting, declined (with why) or running.</summary>
+    /// <summary>
+    /// The person takes back their waiting request. One an admin started running can't be: some stores may be erased
+    /// already. Null when nothing waits (taken back already, say).
+    /// </summary>
+    public Task<ErasureDto?> WithdrawAsync(Guid accountId, CancellationToken ct) => guardDb.RunAsync(async db =>
+    {
+        List<PersonalDataErasureRecord> open = await db.Erasures.Where(e => e.AccountId == accountId && e.RequestedBy == accountId
+            && (e.State == ErasureStates.Requested || e.State == ErasureStates.Running)).ToListAsync(ct);
+        if (open.Any(e => e.State == ErasureStates.Running))
+        {
+            throw new UserFriendlyException("Your erasure has started, so it can't be taken back.", StartedCode);
+        }
+
+        PersonalDataErasureRecord? waiting = open.OrderByDescending(e => e.CreatedAt).FirstOrDefault();
+        if (waiting is null)
+        {
+            return null;
+        }
+
+        foreach (PersonalDataErasureRecord record in open)
+        {
+            record.State = ErasureStates.Withdrawn;
+        }
+
+        await db.SaveChangesAsync(ct);
+        string? username = await db.Accounts.AsNoTracking().Where(a => a.Id == accountId).Select(a => a.Username).FirstOrDefaultAsync(ct);
+        return Dto(waiting, username);
+    }, requiresNew: true, ct);
+
+    /// <summary>The person's latest request, for the You page: waiting, declined (with why), withdrawn or running.</summary>
     public Task<ErasureDto?> LatestOfAsync(Guid accountId, CancellationToken ct) => guardDb.RunAsync(async db =>
     {
         PersonalDataErasureRecord? latest = await db.Erasures.AsNoTracking().Where(e => e.AccountId == accountId && e.RequestedBy == accountId)

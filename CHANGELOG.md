@@ -18,6 +18,17 @@ change the API.
   device's answer to options from `POST api/guard/session/step-up/options`, which the phone app's sign-in now asks with
   its token (the challenge belongs to that sign-in, good once, for five minutes). The answer is fresh tokens, strong from
   now on. A refused passkey is `second_factor_failed`; too many tries end the sign-in (`session_ended`).
+- **What a person does from their own account page:**
+  - `POST me/emails/{id}/resend` mails the link again for an address still waiting for it. It counts with adding one,
+    by the address too; a confirmed address is refused.
+  - `POST me/tokens/{id}/regenerate` gives one of the person's tokens a new secret, shown once: a new token with its
+    name, access, projects and tools takes its place, and the old one is revoked at once. It takes the step-up making
+    one does; `days` is the new token's life, else the old one's, up to the site's limit. A revoked token can't be
+    (`token_revoked`). Logged as `token.regenerated`, beside the token made and the one revoked.
+  - `DELETE me/erasure-request` takes back the person's waiting erasure request: its state is `withdrawn` (new), it's
+    logged as `privacy.erasure.withdrawn`, and they may ask again. One an admin started can't be (`erasure_started`).
+  - `GET me/apps` gives each app's `lastUsedAt`: when it last got a token under the person's permission (each sign-in
+    and refresh issues one), null once none is kept.
 
 ### Added (not packed yet)
 

@@ -215,6 +215,9 @@ public static class ErasureStates
 
     public const string Declined = "declined";
 
+    /// <summary>The person took back their request while it waited; they may ask again.</summary>
+    public const string Withdrawn = "withdrawn";
+
     /// <summary>Running, or stopped by a store that failed: resumed store by store.</summary>
     public const string Running = "running";
 
