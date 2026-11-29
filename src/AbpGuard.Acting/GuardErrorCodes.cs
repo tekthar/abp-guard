@@ -54,8 +54,11 @@ public static class GuardErrorCodes
     /// <summary>A role change that would reach past the places anonymous visitors have it in. 409.</summary>
     public const string RoleGivenToAnonymous = "role_given_to_anonymous";
 
+    /// <summary>A change to a scope's members the host refused (its reason is the message, 0.10.0). 409.</summary>
+    public const string MemberRefused = "member_refused";
+
     /// <summary>The codes answered 409.</summary>
-    public static readonly string[] Conflicts = [Conflict, AccountInUse, AccountSynced, AccountSignedIn, ServiceAccount, NoEmail, NotInternal, RoleGivenToAnonymous];
+    public static readonly string[] Conflicts = [Conflict, AccountInUse, AccountSynced, AccountSignedIn, ServiceAccount, NoEmail, NotInternal, RoleGivenToAnonymous, MemberRefused];
 }
 
 /// <summary>The acting context's module: its services, and Guard's error codes answered with their own statuses.</summary>

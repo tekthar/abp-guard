@@ -28,7 +28,7 @@ public class StepUpCoverageTests
         ["SecurityAlertsController.Check"] = "checks the log for alerts, as its worker does every five minutes",
     };
 
-    private static readonly Type[] AlwaysChecked = [typeof(AccountsController), typeof(MergesController)];
+    private static readonly Type[] AlwaysChecked = [typeof(AccountsController), typeof(MergesController), typeof(ScopeMembersController)];
 
     [Fact]
     public void Every_admin_change_asks_for_a_step_up_or_says_why_not()

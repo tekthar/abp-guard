@@ -146,6 +146,14 @@ which is why only an account nobody used may go.
 each, so the admin screens offer them; a role is given there only when every allow rule keeps to the place (see the
 changelog). `IGrantScopeDescriber`'s labels may carry a short `Code`.
 
+`IScopeMembership` (0.10.0) gives a scope's members to `api/guard/scopes/{scopeKey}/members`: a project's, a unit's, a
+team's people, kept as grants on its scope key. The host finds the scope (what its grants carry, its name, the roles it
+offers and to whom), says who may read and change its members and which roles each may give, and may refuse a change
+before anything is written. Its `AppliedAsync` runs inside each write's unit of work, after the grant, so the host's own
+rows beside the grants (a contractor's company) are written with it or not at all; write them through ABP so they join
+it. A role given to anonymous visitors there also needs the place in `IGrantScopeCatalog`'s anonymous places. The design
+and its reviews are in `docs/scope-members.md`.
+
 `AddGuardKeyRing(certificate)` keeps the Data Protection key ring in Guard's database encrypted by a certificate. Every
 server needs the same certificate with its private key.
 

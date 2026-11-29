@@ -35,6 +35,9 @@ public static class StepUpCategories
     /// <summary>Roles, grants and groups: who may do what. A merge moves grants, so it's here too.</summary>
     public const string Roles = "roles";
 
+    /// <summary>A scope's members (0.10.0): a role given, changed or taken back in a project, a unit, a team.</summary>
+    public const string Members = "members";
+
     /// <summary>The security settings, the retention periods, the security feed, sign-up, second-factor methods and an admin's reset of someone's factors.</summary>
     public const string Security = "security";
 

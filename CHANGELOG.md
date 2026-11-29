@@ -8,6 +8,16 @@ change the API.
 
 ### Added
 
+- **A scope's members** (`api/guard/scopes/{scopeKey}/members`, `IScopeMembership`): a project's, a unit's or a team's
+  people, kept as grants on its scope key, listed, given a role (an account, a group, or anonymous visitors, who need no
+  id), changed (a new role or end is a new grant, in one step; the end stays unless given) and taken back. The host finds
+  the scope (its grants' scope, its name in the reader's language, the roles it offers and to whom, a role's name and
+  description when it names them), says who may read and change the members and which roles each may give (`Gives`, which
+  AbpGuard holds to on every write: a role given, changed from or to, taken back), and may refuse a change before
+  anything is written (409, `member_refused`). Its `AppliedAsync` runs inside each write's unit of work, after the grant,
+  so a throw there undoes it; its `DetailsAsync` adds the host's details to each row. Site admins may always read,
+  change and give every role. Writes are a step-up of the new category `members`, and in the security log as grants are.
+  A repeat of a role already held answers that member, and with details changes them. Design: `docs/scope-members.md`.
 - **Passkeys from a phone app** (`Guard:Passkeys:AppOrigins`): an Android app's origin
   (`android:apk-key-hash:` and its signing certificate's SHA-256 in base64url) is taken beside the site's own origins, never
   instead of them, so the site's passkeys answer in its own app. The relying party stays the site's domain, and the site

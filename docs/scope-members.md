@@ -115,8 +115,8 @@ public sealed record ScopeMemberChange(
   commit itself could keep one without the other.
 - **A repeat.** A `POST` of a role the principal already holds there answers the existing member. With `details`, it's
   a change of details: `RefuseAsync` and `AppliedAsync` see Kind `Change`, the same role, and `Before` and `After` the
-  same grant. Without details, nothing is written and the host isn't called. A `PUT` with the same role changes only
-  `validUntil` and the details, on the same grant.
+  same grant. Without details, nothing is written and the host isn't called. A `PUT` with the same role and end changes
+  only the details, on the same grant; a new end, like a new role, is a new grant in the same step.
 
 ## In the guard area (@abpjs/ui, after this)
 
