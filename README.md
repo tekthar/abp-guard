@@ -363,13 +363,15 @@ dotnet pack AbpGuard.slnx -c Release -o artifacts
 
 **The API's document:** `docs/openapi/abpguard.json` is the OpenAPI document of AbpGuard.HttpApi's actions, as the sample
 serves it (`/openapi/abpguard.json`). Screens generate their types from it (`openapi-typescript`, as `@abpjs/ui`'s guard
-area does). A host test fails when it no longer matches the API or the version; run the host tests with
-`ABP_GUARD_UPDATE_OPENAPI=1` to write it again, and commit it with the change.
+area does). `docs/openapi/abpnotify.json` and `docs/openapi/abpconnections.json` do the same for AbpNotify.HttpApi
+(`api/notify`) and AbpConnections.HttpApi (`api/connections`), as a host of those two modules alone serves them (the
+notify and connections areas). A host test fails when one no longer matches the API or the version; run the host tests
+with `ABP_GUARD_UPDATE_OPENAPI=1` to write them again, and commit them with the change.
 
 ## Releasing
 
 The version is `VersionPrefix` and `VersionSuffix` in `Directory.Build.props`, `AbpGuardModule.Version` says the same,
-and `CHANGELOG.md` needs an entry for it; `docs/openapi/abpguard.json` is written again for the new version
+and `CHANGELOG.md` needs an entry for it; the documents in `docs/openapi` are written again for the new version
 (`scripts/check-release.sh` and the host tests check them). Pushing the tag `v<version>`, such as `v0.2.0`, runs the checks. GitHub Actions then pushes the packages
 to nuget.org and makes a GitHub release.
 

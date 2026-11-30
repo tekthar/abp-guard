@@ -8,6 +8,10 @@ change the API.
 
 ### Added
 
+- **API documents for AbpNotify and AbpConnections**: `docs/openapi/abpnotify.json` (`api/notify`: mail settings, the
+  mail log, notices, people's channels and devices, teams' channel targets) and `docs/openapi/abpconnections.json`
+  (`api/connections`), beside `abpguard.json`. Screens generate their types from them (`@abpjs/ui`'s notify and
+  connections areas). A host test keeps them in step with the API and the version, as it does Guard's.
 - **Service clients in Guard's administration** (`api/guard/service-accounts/{id}/clients`, docs/service-clients.md):
   a site admin lists a service account's clients, makes one (its secret shown once), gives one a new secret
   (`overlapHours`, 0 to 168, for how long the old one keeps working), ends the previous secret, holds, unlocks and
