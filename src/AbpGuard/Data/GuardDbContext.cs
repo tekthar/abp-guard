@@ -31,6 +31,7 @@ public class GuardDbContext(DbContextOptions<GuardDbContext> options) : AbpDbCon
     public DbSet<RoleRule> RoleRules => Set<RoleRule>();
     public DbSet<RoleGrant> RoleGrants => Set<RoleGrant>();
     public DbSet<SignUpSettings> SignUpSettings => Set<SignUpSettings>();
+    public DbSet<SignInLookRecord> SignInLooks => Set<SignInLookRecord>();
     public DbSet<PermissionStamp> PermissionStamps => Set<PermissionStamp>();
     public DbSet<AccountEmail> AccountEmails => Set<AccountEmail>();
     public DbSet<AccountMergeRecord> Merges => Set<AccountMergeRecord>();
@@ -243,6 +244,11 @@ public class GuardDbContext(DbContextOptions<GuardDbContext> options) : AbpDbCon
             b.HasData(new PermissionStamp { Id = PermissionStamp.RowId, Version = 0 });
         });
 
+        builder.Entity<SignInLookRecord>(b =>
+        {
+            b.ToTable("sign_in_look");
+            b.Property(x => x.Id).ValueGeneratedNever();
+        });
         builder.Entity<SignUpSettings>(b =>
         {
             b.ToTable("signup_settings");

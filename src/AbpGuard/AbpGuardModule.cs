@@ -30,7 +30,7 @@ public class AbpGuardModule : AbpModule
     public const string GuardBearer = "GuardBearer";
 
     /// <summary>The packages' version, as Directory.Build.props gives it (scripts/check-release.sh checks the two agree).</summary>
-    public const string Version = "0.15.1";
+    public const string Version = "0.16.0";
 
     /// <summary>
     /// The scheme for a request: a personal access token, any other bearer token (OpenIddict's), or with no
@@ -67,6 +67,9 @@ public class AbpGuardModule : AbpModule
         // No tools for tokens to be limited to, and no challenge on sign-up, unless the host has them.
         context.Services.TryAddTransient<ITokenRestrictions, NoTokenRestrictions>();
         context.Services.TryAddTransient<ISignUpChallenges, NoSignUpChallenges>();
+        // The sign-in look (0.16.0): kept in guard.sign_in_look, with no pictures until the host gives ISignInPictures.
+        context.Services.TryAddTransient<ISignInLookStore, GuardSignInLookStore>();
+        context.Services.TryAddTransient<ISignInPictures, NoSignInPictures>();
         // How Guard reaches people: its own texts to a pickup folder, unless the host sends them its way.
         context.Services.TryAddTransient<IGuardMessenger, PickupGuardMessenger>();
         Configure<AbpDbContextOptions>(options =>

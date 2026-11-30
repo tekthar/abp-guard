@@ -4,6 +4,17 @@ All notable changes to AbpGuard (Toda.Guard until 0.1.0) are written here. The f
 and the packages follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html): before 1.0, a minor version may
 change the API.
 
+## [0.16.0] - 2026-12-01
+
+### Added
+
+- **The sign-in page's look** (`api/guard/sign-in`, [docs/sign-in-look.md](docs/sign-in-look.md)): a layout (split, card
+  or plain), the image's side and focus, an image and a logo, a headline and a line under it by language, a brand colour
+  and a background. Anyone reads it and the pictures it names; site admins save it and upload its pictures. Two seams:
+  `ISignInLookStore` (by default `guard.sign_in_look`, a new table) and `ISignInPictures` (by default none kept: the host
+  gives its picture store). Saving the look takes the `security` step-up; uploading a picture, which no one sees until a
+  look names it, doesn't.
+
 ## [0.15.1] - 2026-12-01
 
 ### Fixed

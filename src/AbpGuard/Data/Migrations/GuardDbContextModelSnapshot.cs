@@ -1378,6 +1378,23 @@ namespace AbpGuard.Data.Migrations
                     b.ToTable("session_handoffs", "guard");
                 });
 
+            modelBuilder.Entity("AbpGuard.Domain.SignInLookRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("LookJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("sign_in_look", "guard");
+                });
+
             modelBuilder.Entity("AbpGuard.Domain.SignInTicket", b =>
                 {
                     b.Property<Guid>("Id")

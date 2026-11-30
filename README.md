@@ -24,6 +24,8 @@ instead of writing its own security. Nothing in it assumes one product: every na
   host's own channels, with Off, Optional, Required or Strong per group, and a rule the server's operator may turn on that
   every site admin has a passkey or an authenticator app.
 - **Self-service:** sign-up with a confirmed email, and password reset.
+- **The sign-in page's look** (0.16.0): a layout, an image and a logo, words by language and colours, set by site
+  admins and read by anyone ([docs/sign-in-look.md](docs/sign-in-look.md)).
 - **People actions** (0.9.0): deactivating someone who left, deleting an account nobody used yet, an admin's link to
   choose a password, invitations, and lists that filter by directory, group with totals and export as CSV.
 - **Authorization with [CASL .NET](https://www.nuget.org/packages/Casl.Net):** roles hold rules in CASL's format; grants

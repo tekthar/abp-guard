@@ -29,6 +29,7 @@ public class StepUpCoverageTests
         ["ErasuresController.PreviewOutside"] = "reads only: what erasing an address would do",
         ["SecurityFeedController.Send"] = "sends what's waiting to the address already set, as the feed's worker does each minute",
         ["SecurityAlertsController.Check"] = "checks the log for alerts, as its worker does every five minutes",
+        ["SignInLookController.Upload"] = "keeps a picture no one sees until a look names it, and saving the look asks",
     };
 
     private static readonly Type[] AlwaysChecked = [typeof(AccountsController), typeof(MergesController), typeof(ScopeMembersController)];

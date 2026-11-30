@@ -114,6 +114,7 @@ public sealed class GuardPersonalData(Microsoft.Extensions.Options.IOptions<Guar
         new("guard.permission_stamp", "a version number"),
         new("guard.signup_settings", "whether people may sign up, and from which domains"),
         new("guard.security_settings", "the site's security settings"),
+        new("guard.sign_in_look", "how the sign-in page looks: its layout, its pictures' names, its words and colours"),
         new("guard.oidc_applications", "the apps that may sign people in"),
         new("guard.oidc_scopes", "what those apps may ask for"),
         new("guard.oidc_keys", "the keys sign-in tokens are signed with"),
