@@ -311,13 +311,39 @@ public sealed record RetentionRule(string Key, string Store, LocalizedText Name,
 /// <summary>
 /// Removes what a store keeps past its periods. Guard calls it once a day, a rule at a time, under the
 /// cluster's lock, with the period the site confirmed: up to <c>batch</c> rows older than <c>before</c>, returning how
-/// many went (fewer than the batch means it's done). Registered as an exporter is.
+/// many went (fewer than the batch means it's done). Registered as an exporter is. What's about someone under a legal
+/// hold stays, whatever its age: a sweeper leaves out the accounts and addresses <see cref="IPersonalDataHolds"/> names.
 /// </summary>
 public interface IPersonalDataSweeper
 {
     IReadOnlyList<RetentionRule> Rules { get; }
 
     Task<int> SweepAsync(string rule, DateTime before, int batch, CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Who is under a legal hold now (0.11.0): what's theirs is kept, by erasure and by retention alike, until the hold is
+/// released or its end passes. Guard's own sweeps honour it; a module's or plugin's sweeper asks it before deleting.
+/// </summary>
+public interface IPersonalDataHolds
+{
+    /// <summary>The accounts and addresses (emails in lower case, phones as written) under a hold that's in force.</summary>
+    Task<PersonalDataHeld> HeldAsync(CancellationToken cancellationToken = default);
+}
+
+/// <summary>What's under a legal hold now: accounts by id, and people outside the site by their address.</summary>
+public sealed record PersonalDataHeld(IReadOnlySet<Guid> Accounts, IReadOnlySet<string> Addresses)
+{
+    /// <summary>No one held.</summary>
+    public static PersonalDataHeld None { get; } = new(new HashSet<Guid>(), new HashSet<string>(StringComparer.Ordinal));
+
+    public bool IsEmpty => Accounts.Count == 0 && Addresses.Count == 0;
+
+    /// <summary>Whether this account is held.</summary>
+    public bool HoldsAccount(Guid? accountId) => accountId is { } id && Accounts.Contains(id);
+
+    /// <summary>Whether this address is held, an email compared in lower case.</summary>
+    public bool HoldsAddress(string? address) => address is { Length: > 0 } a && (Addresses.Contains(a) || Addresses.Contains(a.Trim().ToLowerInvariant()));
 }
 
 /// <summary>

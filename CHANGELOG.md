@@ -6,8 +6,17 @@ change the API.
 
 ## [Unreleased]
 
+### Added
+
+- **`IPersonalDataHolds`** (AbpGuard.Contracts): the accounts and addresses under a legal hold in force (not released,
+  its end still to come). A module's or plugin's retention sweeper asks it and leaves what's theirs; Guard's own do.
+
 ### Fixed
 
+- **Retention keeps what a legal hold holds.** A hold stopped erasure but not the daily sweeps: the security log's prune
+  now keeps events done by, as or to a held account, and the consent addresses and unconfirmed sign-ups sweeps leave a
+  held account's or address's rows, until the hold is released or ends. Expired app tokens are still pruned (the
+  security log keeps the sign-ins they stood for).
 - **A strong step-up's message names only the ways the person has:** "Confirm it's you with your passkey." for someone
   with only a passkey, "…with your authenticator app." (or "…your password and authenticator app.") for someone with
   only the app; both, as before, for someone with both. The error's data (`methods`, `appCodeAlone`) is unchanged.

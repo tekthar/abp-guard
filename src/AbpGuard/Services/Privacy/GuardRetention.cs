@@ -17,7 +17,7 @@ namespace AbpGuard.Services.Privacy;
 /// </summary>
 [ExposeServices(typeof(IPersonalDataSweeper))]
 public sealed class GuardRetention(GuardDb guardDb, AccountProjector projector, IOpenIddictTokenManager tokens, IOpenIddictAuthorizationManager authorizations,
-    OidcDbContext oidc, IOpenIddictApplicationManager applications, IOptions<GuardOptions> options, IOptions<GuardNames> names)
+    OidcDbContext oidc, IOpenIddictApplicationManager applications, IOptions<GuardOptions> options, IOptions<GuardNames> names, IPersonalDataHolds holds)
     : IPersonalDataSweeper, ITransientDependency
 {
     public const string UnconfirmedSignUps = "guard.unconfirmed-sign-ups";
@@ -35,10 +35,22 @@ public sealed class GuardRetention(GuardDb guardDb, AccountProjector projector, 
     {
         UnconfirmedSignUps => SignUpsAsync(before, batch, cancellationToken),
         AppSignIns => AppSignInsAsync(before, cancellationToken),
-        ConsentAddresses => guardDb.RunAsync(db => db.PrivacyAcceptances.Where(a => a.Ip != null && a.At < before).OrderBy(a => a.At).Take(batch)
-            .ExecuteUpdateAsync(s => s.SetProperty(a => a.Ip, (string?)null), cancellationToken), requiresNew: true, cancellationToken),
+        ConsentAddresses => ConsentAddressesAsync(before, batch, cancellationToken),
         _ => Task.FromResult(0),
     };
+
+    /// <summary>Where a notice was accepted from, past its period: forgotten, but for someone under a legal hold.</summary>
+    private async Task<int> ConsentAddressesAsync(DateTime before, int batch, CancellationToken ct)
+    {
+        PersonalDataHeld held = await holds.HeldAsync(ct);
+        List<Guid> heldAccounts = [.. held.Accounts];
+        List<string> heldAddresses = [.. held.Addresses];
+        return await guardDb.RunAsync(db => db.PrivacyAcceptances
+            .Where(a => a.Ip != null && a.At < before)
+            .Where(a => !(a.AccountId != null && heldAccounts.Contains(a.AccountId.Value)) && !(a.Address != null && heldAddresses.Contains(a.Address.ToLower())))
+            .OrderBy(a => a.At).Take(batch)
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.Ip, (string?)null), ct), requiresNew: true, ct);
+    }
 
     /// <summary>
     /// A sign-up's record still waiting for its link, and the account it made. Only an account no other record holds goes
@@ -46,10 +58,19 @@ public sealed class GuardRetention(GuardDb guardDb, AccountProjector projector, 
     /// account, which a rebuild gives back to its own record. No host heard of a pending account (sign-up keeps the
     /// rebuild's events to itself until the address is confirmed), so none is told it went.
     /// </summary>
-    private Task<int> SignUpsAsync(DateTime before, int batch, CancellationToken ct) => guardDb.RunAsync(async db =>
+    private async Task<int> SignUpsAsync(DateTime before, int batch, CancellationToken ct)
     {
-        List<DirectoryUser> pending = await db.DirectoryUsers.Where(u => u.PendingSince != null && u.PendingSince < before).OrderBy(u => u.PendingSince)
-            .Take(batch).ToListAsync(ct);
+        PersonalDataHeld held = await holds.HeldAsync(ct);
+        return await SignUpsAsync(before, batch, [.. held.Addresses], [.. held.Accounts], ct);
+    }
+
+    /// <summary>The sign-ups past their period, but for an address or an account under a legal hold.</summary>
+    private Task<int> SignUpsAsync(DateTime before, int batch, List<string> heldAddresses, List<Guid> heldAccounts, CancellationToken ct) => guardDb.RunAsync(async db =>
+    {
+        List<DirectoryUser> pending = await db.DirectoryUsers.Where(u => u.PendingSince != null && u.PendingSince < before)
+            .Where(u => !(u.Email != null && heldAddresses.Contains(u.Email.ToLower())))
+            .Where(u => !db.Accounts.Any(a => a.DirectoryUserId == u.Id && heldAccounts.Contains(a.Id)))
+            .OrderBy(u => u.PendingSince).Take(batch).ToListAsync(ct);
         List<Guid> records = [.. pending.Select(u => u.Id)];
         List<string> usernames = [.. pending.Select(u => u.NormalizedUsername).Distinct()];
         HashSet<string> heldElsewhere = [.. await db.DirectoryUsers.Where(u => usernames.Contains(u.NormalizedUsername) && !records.Contains(u.Id))
