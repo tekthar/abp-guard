@@ -1,0 +1,272 @@
+using System.Security.Claims;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using AbpGuard.Acting;
+using AbpGuard.Data;
+using AbpGuard.Domain;
+using OpenIddict.Abstractions;
+using OpenIddict.EntityFrameworkCore.Models;
+using OpenIddict.Server.AspNetCore;
+using Volo.Abp.DependencyInjection;
+using static OpenIddict.Abstractions.OpenIddictConstants;
+
+namespace AbpGuard.Services;
+
+/// <summary>
+/// A service client at the token endpoint (docs/service-clients.md, "The grant"). Two halves, one request:
+/// <list type="bullet">
+/// <item>the secret check, from the application manager's (<see cref="ServiceClientApplicationManager"/>): the feature
+/// on, a row for the application, not locked, the current secret or the previous one within its overlap; a wrong
+/// secret counts toward the client's lockout;</item>
+/// <item>the token, from the token endpoint once OpenIddict has authenticated the client: an active service account,
+/// the rate limit, the claims, what goes in the security log and what only stamps the row.</item>
+/// </list>
+/// Scoped, so the second half knows which secret the first matched. Counters change in one conditional update each,
+/// never read-modify-write: several servers share a client.
+/// </summary>
+public class ServiceClientGrant(GuardDb guardDb, OidcDbContext oidc, SecurityLog audit, IGuardRateLimits limits, IOptions<GuardOptions> options,
+    IOptions<GuardNames> names) : IScopedDependency
+{
+    /// <summary>What a service client's token says of how it was had: by a client's secret, never a person.</summary>
+    public const string ClientMethod = "client";
+
+    /// <summary>What OpenIddict answers a wrong client secret (its ID2055), given for an unknown client ID too.</summary>
+    public const string WrongCredentials = "The specified client credentials are invalid.";
+
+    public const string WrongCredentialsUri = "https://documentation.openiddict.com/errors/ID2055";
+
+    /// <summary>How often a routine token stamps the client's row.</summary>
+    private static readonly TimeSpan StampEvery = TimeSpan.FromMinutes(1);
+
+    private (Guid Id, SecretMatch Match)? _matched;
+
+    /// <summary>Whether service clients are on: the switch, read on each request (the grant itself is listed only from startup).</summary>
+    public bool On => options.Value.Features.ServiceClients;
+
+    /// <summary>
+    /// Checks a secret given for a service client's application. False for a client switched off, deleted (an
+    /// application with no row), locked, or a wrong secret, which counts toward its lockout. Nothing in the answer
+    /// tells which.
+    /// </summary>
+    public async Task<bool> CheckSecretAsync(string applicationId, string secret, CancellationToken cancellationToken = default)
+    {
+        if (!On || !Guid.TryParse(applicationId, out Guid application))
+        {
+            return false;
+        }
+
+        DateTime now = DateTime.UtcNow;
+        ServiceClient? client = await guardDb.RunAsync(db => db.ServiceClients.AsNoTracking().FirstOrDefaultAsync(c => c.ApplicationId == application, cancellationToken),
+            cancellationToken: cancellationToken);
+        if (client is null || client.IsLocked(now))
+        {
+            return false;
+        }
+
+        SecretMatch match = client.Match(PersonalTokens.Hash(secret), now);
+        if (match == SecretMatch.None)
+        {
+            await CountFailureAsync(client, now, cancellationToken);
+            return false;
+        }
+
+        if (client.FailedCount > 0)
+        {
+            await guardDb.RunAsync(db => db.ServiceClients.Where(c => c.Id == client.Id && c.FailedCount > 0)
+                .ExecuteUpdateAsync(s => s.SetProperty(c => c.FailedCount, 0).SetProperty(c => c.FailedSince, (DateTime?)null), cancellationToken),
+                requiresNew: true, cancellationToken);
+        }
+
+        _matched = (client.Id, match);
+        return true;
+    }
+
+    /// <summary>
+    /// A wrong secret: counted in this window (a new one starts when the last is over), and the client locked when it
+    /// reaches the limit. Only the update that locks it audits, so servers that count at once log one lockout.
+    /// </summary>
+    private async Task CountFailureAsync(ServiceClient client, DateTime now, CancellationToken cancellationToken)
+    {
+        GuardServiceClientLockout lockout = options.Value.ServiceClients.Lockout;
+        DateTime windowStart = now.AddMinutes(-lockout.WindowMinutes);
+        DateTime until = now.AddMinutes(lockout.Minutes);
+        int locked = await guardDb.RunAsync(async db =>
+        {
+            await db.ServiceClients.Where(c => c.Id == client.Id).ExecuteUpdateAsync(s => s
+                .SetProperty(c => c.FailedCount, c => c.FailedSince == null || c.FailedSince < windowStart ? 1 : c.FailedCount + 1)
+                .SetProperty(c => c.FailedSince, c => c.FailedSince == null || c.FailedSince < windowStart ? now : c.FailedSince), cancellationToken);
+            return await db.ServiceClients.Where(c => c.Id == client.Id && c.FailedCount >= lockout.Attempts && (c.LockedUntil == null || c.LockedUntil <= now))
+                .ExecuteUpdateAsync(s => s.SetProperty(c => c.LockedUntil, until).SetProperty(c => c.FailedCount, 0).SetProperty(c => c.FailedSince, (DateTime?)null),
+                    cancellationToken);
+        }, requiresNew: true, cancellationToken);
+        if (locked > 0)
+        {
+            await AuditAsync(client, SecurityAuditTypes.ServiceClientLocked, cancellationToken, ("lockedUntil", until));
+        }
+    }
+
+    /// <summary>
+    /// The token for a client OpenIddict has authenticated (its secret checked above): its principal, or why not. The
+    /// secret is proven by now, so the reason may say what's wrong.
+    /// </summary>
+    public async Task<(ClaimsPrincipal? Principal, string? Refused)> IssueAsync(string clientId, string? ip, CancellationToken cancellationToken = default)
+    {
+        const string NotAllowed = "This client can't have a token.";
+        if (!On)
+        {
+            return (null, NotAllowed);
+        }
+
+        DateTime now = DateTime.UtcNow;
+        (ServiceClient? client, Account? account) = await guardDb.RunAsync(async db =>
+        {
+            ServiceClient? client = await db.ServiceClients.AsNoTracking().FirstOrDefaultAsync(c => c.ClientId == clientId, cancellationToken);
+            Account? account = client is null ? null : await db.Accounts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == client.AccountId, cancellationToken);
+            return (client, account);
+        }, cancellationToken: cancellationToken);
+        if (client is null || account is null || _matched?.Id != client.Id || client.IsLocked(now))
+        {
+            return (null, NotAllowed);
+        }
+
+        if (!Holds(account))
+        {
+            return (null, "The client's account isn't active.");
+        }
+
+        // Counted from the client's own token rows: exact across servers and restarts.
+        GuardServiceClientOptions settings = options.Value.ServiceClients;
+        DateTime hourAgo = now.AddHours(-1);
+        int lastHour = await oidc.Set<OpenIddictEntityFrameworkCoreToken<Guid>>()
+            .CountAsync(t => t.Application!.Id == client.ApplicationId && t.CreationDate > hourAgo, cancellationToken);
+        if (lastHour >= settings.TokensPerHour)
+        {
+            // The first refusal in an hour is audited, not each.
+            if (await limits.TryTakeAsync($"service-client-limit|{client.Id}", 1, TimeSpan.FromHours(1), cancellationToken))
+            {
+                await AuditAsync(client, SecurityAuditTypes.ServiceClientRateLimited, cancellationToken, ("perHour", settings.TokensPerHour));
+            }
+
+            return (null, $"This client has had {settings.TokensPerHour} tokens in the last hour, as many as it may: keep each token until shortly before it expires.");
+        }
+
+        await NoteUseAsync(client, ip, now, cancellationToken);
+        return (Principal(client, account, settings), null);
+    }
+
+    /// <summary>
+    /// What a token says of its use: the first after a new secret and any taken with the previous one are audited, and the
+    /// first from an address the client hasn't used; a routine one only stamps the row, at most once a minute.
+    /// </summary>
+    private async Task NoteUseAsync(ServiceClient client, string? ip, DateTime now, CancellationToken cancellationToken)
+    {
+        DateTime stampBefore = now - StampEvery;
+        string? from = ip is { Length: > 0 } ? ip[..Math.Min(ip.Length, 64)] : null;
+        int first = await guardDb.RunAsync(db => db.ServiceClients.Where(c => c.Id == client.Id && (c.LastUsedAt == null || c.LastUsedAt < c.SecretMadeAt))
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.LastUsedAt, now).SetProperty(c => c.LastUsedFrom, from), cancellationToken), requiresNew: true, cancellationToken);
+        if (first > 0)
+        {
+            await AuditAsync(client, SecurityAuditTypes.ServiceClientFirstToken, cancellationToken, ("from", from));
+        }
+        else
+        {
+            await guardDb.RunAsync(db => db.ServiceClients.Where(c => c.Id == client.Id && c.LastUsedAt < stampBefore)
+                .ExecuteUpdateAsync(s => s.SetProperty(c => c.LastUsedAt, now).SetProperty(c => c.LastUsedFrom, from), cancellationToken), requiresNew: true, cancellationToken);
+        }
+
+        if (_matched?.Match == SecretMatch.Previous)
+        {
+            await AuditAsync(client, SecurityAuditTypes.ServiceClientPreviousSecretUsed, cancellationToken, ("from", from), ("previousSecretEndsAt", client.PreviousSecretEndsAt));
+        }
+
+        if (from is not null && !client.RecentAddresses.Contains(from))
+        {
+            // Newest first, the last few kept. Only the update that adds it audits; a first token says where it came from already.
+            List<string> recent = [from, .. client.RecentAddresses.Take(ServiceClient.RecentAddressCount - 1)];
+            int added = await guardDb.RunAsync(db => db.ServiceClients.Where(c => c.Id == client.Id && !c.RecentAddresses.Contains(from))
+                .ExecuteUpdateAsync(s => s.SetProperty(c => c.RecentAddresses, recent), cancellationToken), requiresNew: true, cancellationToken);
+            if (added > 0 && first == 0)
+            {
+                await AuditAsync(client, SecurityAuditTypes.ServiceClientNewAddress, cancellationToken, ("from", from));
+            }
+        }
+    }
+
+    /// <summary>
+    /// The token's claims: the service account as subject, the client, and its limits in the claims the acting context
+    /// reads (the token claim is the client row's id, a Guid, so they apply). No auth_time: it never passes a step-up.
+    /// </summary>
+    private ClaimsPrincipal Principal(ServiceClient client, Account account, GuardServiceClientOptions settings)
+    {
+        GuardNames claims = names.Value;
+        ClaimsIdentity identity = new(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme, Claims.Name, Claims.Role);
+        identity.SetClaim(Claims.Subject, account.Id.ToString())
+            .SetClaim(Claims.Name, account.Username)
+            .SetClaim("display_name", account.DisplayName)
+            .SetClaim(Claims.ClientId, client.ClientId)
+            .SetClaim(claims.TokenClaim, client.Id.ToString())
+            .SetClaim(claims.TokenAccessClaim, client.Access)
+            .SetClaims(Claims.AuthenticationMethodReference, [ClientMethod]);
+        foreach (Guid resource in client.ResourceIds ?? [])
+        {
+            identity.AddClaim(new Claim(claims.TokenProjectClaim, resource.ToString()));
+        }
+
+        foreach (string tool in client.Tools ?? [])
+        {
+            identity.AddClaim(new Claim(claims.TokenToolClaim, tool));
+        }
+
+        identity.SetScopes(options.Value.ApiScope);
+        identity.SetAccessTokenLifetime(TimeSpan.FromMinutes(settings.TokenMinutes));
+        identity.SetDestinations(_ => [Destinations.AccessToken]);
+        return new ClaimsPrincipal(identity);
+    }
+
+    /// <summary>
+    /// Why a client token presented to an API is refused now, or null: the feature off, the client deleted or locked, or
+    /// its account not active. A backstop for a revocation missed: deleting a client or ending its account's sessions
+    /// revokes its tokens too.
+    /// </summary>
+    public async Task<string?> RefusedTokenAsync(ClaimsPrincipal principal, CancellationToken cancellationToken = default)
+    {
+        if (!On)
+        {
+            return "Service clients are switched off on this site.";
+        }
+
+        if (!Guid.TryParse(principal.GetClaim(names.Value.TokenClaim), out Guid id))
+        {
+            return "The token names no client.";
+        }
+
+        DateTime now = DateTime.UtcNow;
+        var found = await guardDb.RunAsync(db => db.ServiceClients.AsNoTracking().Where(c => c.Id == id)
+            .Join(db.Accounts.AsNoTracking(), c => c.AccountId, a => a.Id, (c, a) => new { c.LockedUntil, Account = a })
+            .FirstOrDefaultAsync(cancellationToken), cancellationToken: cancellationToken);
+        return found is null ? "The client was deleted."
+            : found.LockedUntil > now ? "The client is locked."
+            : !Holds(found.Account) || principal.GetClaim(Claims.Subject) != found.Account.Id.ToString() ? "The client's account isn't active."
+            : null;
+    }
+
+    /// <summary>A service account that may hold a client's tokens now: active, not an agent's, not merged or erased.</summary>
+    private static bool Holds(Account account) =>
+        account.IsService && !account.IsAgent && account.Status == AccountStatus.Active && account.MergedIntoId is null && account.ErasedAt is null;
+
+    /// <summary>Whether a token is a service client's: its <c>amr</c> says so.</summary>
+    public static bool IsClientToken(ClaimsPrincipal? principal) => principal?.GetClaims(Claims.AuthenticationMethodReference).Contains(ClientMethod) == true;
+
+    private async Task AuditAsync(ServiceClient client, string type, CancellationToken cancellationToken, params (string Key, object? Value)[] more)
+    {
+        string? username = await guardDb.RunAsync(db => db.Accounts.AsNoTracking().Where(a => a.Id == client.AccountId).Select(a => a.Username).FirstOrDefaultAsync(cancellationToken),
+            cancellationToken: cancellationToken);
+        Dictionary<string, object?> detail = new() { ["client"] = client.Id, ["clientId"] = client.ClientId, ["name"] = client.Name };
+        foreach ((string key, object? value) in more)
+        {
+            detail[key] = value;
+        }
+
+        await audit.WriteAsync(type, new AuditTarget("Account", client.AccountId, username), detail, cancellationToken);
+    }
+}

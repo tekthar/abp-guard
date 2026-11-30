@@ -1,7 +1,7 @@
 # Service clients (AbpGuard 0.11.0): design for review
 
 Status: **draft, reviewed twice (22 Nov: the secret check moved to the application manager; audit, token rows, rate limit, merges, app lists; then the limit claims in the form ActingContext reads, client tokens with apps off, atomic counters, the rate limit counted from token rows, the amr note)** (22 Nov 2026). Built on main after 0.10.0: step 1 (the table, the secrets and
-`IServiceClients`) done 30 Nov 2026.
+`IServiceClients`) and step 2 (the grant and the handlers) done 30 Nov 2026. What step 2 found is under "As built".
 
 ## Why
 
@@ -101,8 +101,10 @@ a wrong secret:**
 
   The PBKDF2 `ClientSecret` OpenIddict wants on a confidential application is a random value nobody has, and it's
   never checked.
-- The grant is enabled with `AllowClientCredentialsFlow()` only while the feature is on, as the code flow already is
-  for apps.
+- The grant is enabled (`client_credentials` in the server's grant types) only while the feature is on, as the code flow
+  already is for apps. That's read when the site starts, so **a site that turns service clients on restarts** before
+  the token endpoint and the discovery document take the grant. The token endpoint and the token check also read the
+  switch on each request, so turning it off stops clients at once, restart or not.
 - **Apps switched off don't stop service clients.** The validation handler that refuses tokens carrying `TokenClaim`
   while `Features.OAuthApps` is off would otherwise refuse every client token too. It skips tokens whose `amr` is
   `client`, and the service-client check below stops those instead. A test runs with apps off and clients on.
@@ -234,6 +236,46 @@ lower("Name"))` holds a name unique within its account when two servers make one
 
 **Personal data.** `created_by` is a person, so the privacy map lists it with the other admin-made records. The last
 address used is the client server's, not a person's.
+
+## As built (step 2, 30 Nov)
+
+- **The secret check** is `ServiceClientApplicationManager` (OpenIddict's application manager, replaced). For an
+  application marked `service-client` it asks `ServiceClientGrant`. An application with no row is refused, as are a
+  locked client and the switch off. A wrong secret counts toward the lockout in one conditional update, and only the
+  update that locks it audits.
+- **An unknown client ID** is refused by a handler before OpenIddict's `ValidateClientId`, with the same error and
+  description as a wrong secret (OpenIddict words the two differently). It counts against the caller's address in the
+  sign-in limiter, and an address over that limit is refused before any lookup.
+- **The token** comes from the token endpoint's `client_credentials` branch (`TokenController`). Once the client is
+  authenticated, an inactive account and a spent rate limit answer `invalid_client` and say which, since the secret is
+  proven by then.
+- **The audit** has five new types: `service-client.first-token`, `.previous-secret-used`, `.new-address`, `.locked`,
+  `.rate-limited`.
+  - The first token after a new secret is caught by its own update, `LastUsedAt` before `SecretMadeAt`.
+  - A first token doesn't also log a new address.
+- **The token check** shares the apps-off handler (`ValidateAccessToken + 1_000`): one handler, so no client token
+  falls between them. It refuses a client token when the switch is off, its row is gone or locked, its account isn't
+  active, or the subject isn't the client's account.
+- **Ending it:**
+  - `AccountSessions.EndEverywhereAsync` revokes the account's clients' tokens by application. Deactivating a service
+    account goes through it, so a live token stops at the next request, and activating the account brings its clients
+    back.
+  - A merge deletes the merged account's rows, applications and tokens in its own transaction, audits each, and
+    publishes `ServiceClientChangedEto` `deleted`. Its step counts them as `clients`.
+- **Deleting a client's application:**
+  - Its tokens and permissions are deleted directly first, and what the request's context had read of them is
+    forgotten.
+  - Then OpenIddict deletes the application, which also clears its cache.
+  - Why: a request that read the account's tokens and then revoked them in bulk holds stale copies, and OpenIddict's
+    own delete failed its concurrency check on them.
+- **Retention**, under the app sign-ins rule:
+  - client tokens go a day after they expire (`TokenRetention`);
+  - an application marked `service-client` with no row goes once its `made_at` property is an hour old, or at once if
+    it has none.
+- **The settings** are checked at start: `TokenMinutes` 5 to 60, `TokensPerHour` at least 1, `Overlap` zero to 7
+  days. Outside those, the site doesn't start.
+- **The index** on `oidc_tokens ("ApplicationId", "CreationDate")` comes from OpenIddict's context's migration
+  `ServiceClientTokens`.
 
 ## Not in this release
 

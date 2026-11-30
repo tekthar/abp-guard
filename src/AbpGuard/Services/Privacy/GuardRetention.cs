@@ -1,5 +1,9 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using OpenIddict.Abstractions;
+using OpenIddict.EntityFrameworkCore.Models;
+using AbpGuard.Data;
 using AbpGuard.Domain;
 using Volo.Abp.DependencyInjection;
 
@@ -12,7 +16,8 @@ namespace AbpGuard.Services.Privacy;
 /// The security log has its own period (Administration › Security), and browsers' sessions go a month after they end.
 /// </summary>
 [ExposeServices(typeof(IPersonalDataSweeper))]
-public sealed class GuardRetention(GuardDb guardDb, AccountProjector projector, IOpenIddictTokenManager tokens, IOpenIddictAuthorizationManager authorizations)
+public sealed class GuardRetention(GuardDb guardDb, AccountProjector projector, IOpenIddictTokenManager tokens, IOpenIddictAuthorizationManager authorizations,
+    OidcDbContext oidc, IOpenIddictApplicationManager applications, IOptions<GuardOptions> options, IOptions<GuardNames> names)
     : IPersonalDataSweeper, ITransientDependency
 {
     public const string UnconfirmedSignUps = "guard.unconfirmed-sign-ups";
@@ -76,11 +81,68 @@ public sealed class GuardRetention(GuardDb guardDb, AccountProjector projector, 
         return pending.Count;
     }, requiresNew: true, ct, isTransactional: true);
 
-    /// <summary>Tokens and permissions no longer good (expired, revoked, ended), made before the period: OpenIddict prunes them.</summary>
+    /// <summary>
+    /// Tokens and permissions no longer good (expired, revoked, ended), made before the period: OpenIddict prunes them.
+    /// Service clients' tokens go sooner, a day after they expire (Guard:ServiceClients:TokenRetention), or each client
+    /// would leave thousands a month; and a service client's application left without its row goes once it's an hour old.
+    /// </summary>
     private async Task<int> AppSignInsAsync(DateTime before, CancellationToken ct)
     {
         DateTimeOffset threshold = new(before, TimeSpan.Zero);
-        long removed = await tokens.PruneAsync(threshold, ct) + await authorizations.PruneAsync(threshold, ct);
+        long removed = await tokens.PruneAsync(threshold, ct) + await authorizations.PruneAsync(threshold, ct)
+            + await ServiceClientTokensAsync(ct) + await OrphanedClientAppsAsync(ct);
         return (int)Math.Min(removed, PersonalDataRetention.Batch - 1); // pruned whole: one call
+    }
+
+    private async Task<int> ServiceClientTokensAsync(CancellationToken ct)
+    {
+        DateTime expiredBefore = DateTime.UtcNow - options.Value.ServiceClients.TokenRetention;
+        List<Guid> clientApps = await guardDb.RunAsync(db => db.ServiceClients.AsNoTracking().Select(c => c.ApplicationId).ToListAsync(ct), cancellationToken: ct);
+        return clientApps.Count == 0 ? 0 : await oidc.Set<OpenIddictEntityFrameworkCoreToken<Guid>>()
+            .Where(t => clientApps.Contains(t.Application!.Id) && t.ExpirationDate < expiredBefore).ExecuteDeleteAsync(ct);
+    }
+
+    /// <summary>
+    /// Applications marked as a service client's with no row: made just before a row that couldn't be saved, and not
+    /// removed again. Left an hour first, so one whose row is being saved right now stays.
+    /// </summary>
+    private async Task<int> OrphanedClientAppsAsync(CancellationToken ct)
+    {
+        List<Guid> clientApps = await guardDb.RunAsync(db => db.ServiceClients.AsNoTracking().Select(c => c.ApplicationId).ToListAsync(ct), cancellationToken: ct);
+        string kind = $"\"{OAuthAgents.ServiceClient}\"";
+        var marked = await oidc.Set<OpenIddictEntityFrameworkCoreApplication<Guid>>().AsNoTracking()
+            .Where(a => a.Properties != null && a.Properties.Contains(kind) && !clientApps.Contains(a.Id))
+            .Select(a => new { a.Id, a.Properties }).ToListAsync(ct);
+        DateTime hourAgo = DateTime.UtcNow.AddHours(-1);
+        int removed = 0;
+        foreach (var app in marked)
+        {
+            if (!OrphanOldEnough(app.Properties!, names.Value.AppKindProperty, hourAgo))
+            {
+                continue;
+            }
+
+            await ServiceClientManager.DeleteApplicationAsync(oidc, applications, app.Id, ct);
+            removed++;
+        }
+
+        return removed;
+    }
+
+    /// <summary>Whether the properties are a service client's application's, made before the hour (or saying no time).</summary>
+    private static bool OrphanOldEnough(string properties, string kindProperty, DateTime hourAgo)
+    {
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(properties);
+            return document.RootElement.TryGetProperty(kindProperty, out JsonElement kind) && kind.ValueKind == JsonValueKind.String
+                && kind.GetString() == OAuthAgents.ServiceClient
+                && (!document.RootElement.TryGetProperty(ServiceClientManager.MadeAtProperty, out JsonElement made)
+                    || !made.TryGetDateTime(out DateTime at) || at.ToUniversalTime() < hourAgo);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 }

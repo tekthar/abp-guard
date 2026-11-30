@@ -75,6 +75,17 @@ public static class SecurityAuditTypes
     public const string ServiceClientUnlocked = "service-client.unlocked";
     public const string ServiceClientDeleted = "service-client.deleted";
 
+    /// <summary>
+    /// A service client's tokens, only those that matter (docs/service-clients.md): the first after a new secret, any
+    /// taken with the previous secret, the first from an address it hasn't used, a lockout, and the first refusal in an
+    /// hour for its rate limit. Routine tokens only stamp the client's row.
+    /// </summary>
+    public const string ServiceClientFirstToken = "service-client.first-token";
+    public const string ServiceClientPreviousSecretUsed = "service-client.previous-secret-used";
+    public const string ServiceClientNewAddress = "service-client.new-address";
+    public const string ServiceClientLocked = "service-client.locked";
+    public const string ServiceClientRateLimited = "service-client.rate-limited";
+
     /// <summary>A person signed out everywhere else, or an admin locked the account: its sessions ended.</summary>
     public const string SessionsEnded = "auth.sessions.ended";
 

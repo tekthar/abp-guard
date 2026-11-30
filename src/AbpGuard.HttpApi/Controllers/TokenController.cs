@@ -30,7 +30,7 @@ namespace AbpGuard.Controllers;
 [ApiExplorerSettings(IgnoreApi = true)]
 [UnitOfWork(IsDisabled = true)]
 public class TokenController(AuthService auth, GuardDb guardDb, IOpenIddictTokenManager tokens, OAuthApps apps, Services.TwoFactor.SecondFactors secondFactors,
-    IOptions<GuardOptions> options)
+    IOptions<GuardOptions> options, ServiceClientGrant clientGrant)
     : AbpControllerBase
 {
     /// <summary>The grant type of the second step, with <c>ticket</c>, <c>method</c> and <c>code</c>: GuardNames.SecondFactorGrantType.</summary>
@@ -117,6 +117,17 @@ public class TokenController(AuthService auth, GuardDb guardDb, IOpenIddictToken
             return SignIn(CreatePrincipal(account, (passed.Scopes ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries), now, secondFactor: true,
                     strongAuthTime: passed.Strong ? now : null, recoveryAuthTime: passed.Recovery ? now : null),
                 OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
+        }
+
+        // A service client (docs/service-clients.md): OpenIddict has checked its ID and secret (Guard's application
+        // manager); its account, its rate limit and its token are Guard's. Every refusal is invalid_client.
+        if (request.IsClientCredentialsGrantType())
+        {
+            (ClaimsPrincipal? principal, string? refused) = await clientGrant.IssueAsync(request.ClientId ?? "", HttpContext.Connection.RemoteIpAddress?.ToString(),
+                cancellationToken);
+            return principal is not null
+                ? SignIn(principal, OpenIddictServerAspNetCoreDefaults.AuthenticationScheme)
+                : Refuse(refused ?? "This client can't have a token.", Errors.InvalidClient);
         }
 
         // An app's code: exchanged once, with its PKCE verifier (OpenIddict checks both), while the person's

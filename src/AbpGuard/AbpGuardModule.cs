@@ -114,9 +114,21 @@ public class AbpGuardModule : AbpModule
                     server.GrantTypes.Remove(OpenIddictConstants.GrantTypes.AuthorizationCode);
                     server.ResponseTypes.Remove(OpenIddictConstants.ResponseTypes.Code);
                 }
+
+                // Service clients (Features:ServiceClients, off by default): the client credentials grant only while they're
+                // on, read when the site starts, so turning them on takes a restart. Each request checks the switch too.
+                if (guard.Value.Features.ServiceClients)
+                {
+                    server.GrantTypes.Add(OpenIddictConstants.GrantTypes.ClientCredentials);
+                }
             });
         context.Services.AddOpenIddict()
-            .AddCore(options => options.UseEntityFrameworkCore().UseDbContext<OidcDbContext>().ReplaceDefaultEntities<Guid>())
+            .AddCore(options =>
+            {
+                options.UseEntityFrameworkCore().UseDbContext<OidcDbContext>().ReplaceDefaultEntities<Guid>();
+                // A service client's secret is checked against Guard's table: its current and previous secrets, its lockout.
+                options.ReplaceApplicationManager<OpenIddict.EntityFrameworkCore.Models.OpenIddictEntityFrameworkCoreApplication<Guid>, ServiceClientApplicationManager>();
+            })
             .AddServer(options =>
             {
                 options.SetTokenEndpointUris("connect/token")
@@ -152,6 +164,33 @@ public class AbpGuardModule : AbpModule
                     // After OpenIddict sets the issuer, before it fills in the endpoints still empty. Not the issuer's own
                     // order: with two handlers on one order, which runs first changes as handlers are added.
                 }).SetOrder(OpenIddict.Server.OpenIddictServerHandlers.Discovery.AttachIssuer.Descriptor.Order + 500));
+                // A service client's ID: an address with too many failures is refused before any lookup, and an ID that
+                // isn't anyone's counts against the address, as a wrong password does. Before OpenIddict looks the client up.
+                options.AddEventHandler<OpenIddict.Server.OpenIddictServerEvents.ProcessAuthenticationContext>(handler => handler.UseInlineHandler(async context =>
+                {
+                    if (context.EndpointType != OpenIddict.Server.OpenIddictServerEndpointType.Token || !context.Request.IsClientCredentialsGrantType())
+                    {
+                        return;
+                    }
+
+                    Microsoft.AspNetCore.Http.HttpContext http = context.Transaction.GetHttpRequest()!.HttpContext;
+                    LoginRateLimiter limiter = http.RequestServices.GetRequiredService<LoginRateLimiter>();
+                    string? ip = http.Connection.RemoteIpAddress?.ToString();
+                    if (await limiter.IpBlockedAsync(ip, http.RequestAborted))
+                    {
+                        context.Reject(OpenIddictConstants.Errors.InvalidClient, "Too many failed attempts from this address. Try again in 15 minutes.");
+                        return;
+                    }
+
+                    string? clientId = context.ClientId ?? context.Request.ClientId;
+                    if (clientId is { Length: > 0 }
+                        && await http.RequestServices.GetRequiredService<IOpenIddictApplicationManager>().FindByClientIdAsync(clientId, http.RequestAborted) is null)
+                    {
+                        await limiter.RecordFailureAsync(ip, http.RequestAborted);
+                        // Answered as a wrong secret is (OpenIddict's ID2055), so the answer doesn't tell an unknown ID from it.
+                        context.Reject(OpenIddictConstants.Errors.InvalidClient, ServiceClientGrant.WrongCredentials, ServiceClientGrant.WrongCredentialsUri);
+                    }
+                }).SetOrder(OpenIddict.Server.OpenIddictServerHandlers.ValidateClientId.Descriptor.Order - 500));
                 // PKCE with S256 only: "plain" would hand the verifier over in the clear (MCP requires S256).
                 options.Configure(server => server.CodeChallengeMethods.Remove(OpenIddictConstants.CodeChallengeMethods.Plain));
                 options.SetAccessTokenLifetime(TimeSpan.FromMinutes(15))
@@ -178,16 +217,24 @@ public class AbpGuardModule : AbpModule
                 options.EnableTokenEntryValidation();
                 options.EnableAuthorizationEntryValidation();
                 // Apps switched off: their access tokens, issued before, stop too (their refresh is refused at the token endpoint).
-                options.AddEventHandler<OpenIddict.Validation.OpenIddictValidationEvents.ProcessAuthenticationContext>(handler => handler.UseInlineHandler(context =>
+                // A service client's token isn't an app's: it stops when service clients are off, its client is deleted or
+                // locked, or its account isn't active. One handler for both, so no client token falls between them.
+                options.AddEventHandler<OpenIddict.Validation.OpenIddictValidationEvents.ProcessAuthenticationContext>(handler => handler.UseInlineHandler(async context =>
                 {
-                    IServiceProvider services = context.Transaction.GetHttpRequest()!.HttpContext.RequestServices;
-                    if (!services.GetRequiredService<Microsoft.Extensions.Options.IOptions<GuardOptions>>().Value.Features.OAuthApps
+                    Microsoft.AspNetCore.Http.HttpContext http = context.Transaction.GetHttpRequest()!.HttpContext;
+                    IServiceProvider services = http.RequestServices;
+                    if (ServiceClientGrant.IsClientToken(context.AccessTokenPrincipal))
+                    {
+                        if (await services.GetRequiredService<ServiceClientGrant>().RefusedTokenAsync(context.AccessTokenPrincipal!, http.RequestAborted) is { } refused)
+                        {
+                            context.Reject(OpenIddictConstants.Errors.InvalidToken, refused);
+                        }
+                    }
+                    else if (!services.GetRequiredService<Microsoft.Extensions.Options.IOptions<GuardOptions>>().Value.Features.OAuthApps
                         && context.AccessTokenPrincipal?.HasClaim(services.GetRequiredService<Microsoft.Extensions.Options.IOptions<GuardNames>>().Value.TokenClaim) == true)
                     {
                         context.Reject(OpenIddictConstants.Errors.InvalidToken, "Apps are switched off on this site.");
                     }
-
-                    return default;
                 }).SetOrder(OpenIddict.Validation.OpenIddictValidationHandlers.ValidateAccessToken.Descriptor.Order + 1_000));
                 // A token made under the names a site used before reads as made under today's (GuardNames.Former).
                 options.AddEventHandler(TokenNamesOfToday.Descriptor);
@@ -231,11 +278,24 @@ public class AbpGuardModule : AbpModule
         : $"Guard can't start: ABP's clock is {clock.Kind}, and Guard needs it in UTC (its outbox stamps rows with it, and Postgres "
           + "keeps only UTC times). Leave AbpClockOptions.Kind as Guard sets it, DateTimeKind.Utc.";
 
+    /// <summary>Why Guard can't run with its service clients' settings, or null.</summary>
+    public static string? ServiceClientProblem(GuardServiceClientOptions clients) =>
+        clients.TokenMinutes is < 5 or > 60 ? $"Guard can't start: Guard:ServiceClients:TokenMinutes is {clients.TokenMinutes}; a service client's token lasts 5 to 60 minutes."
+        : clients.TokensPerHour < 1 ? $"Guard can't start: Guard:ServiceClients:TokensPerHour is {clients.TokensPerHour}; give each client at least one token an hour."
+        : clients.Overlap < TimeSpan.Zero || clients.Overlap > GuardServiceClientOptions.LongestOverlap
+            ? $"Guard can't start: Guard:ServiceClients:Overlap is {clients.Overlap}; a replaced secret overlaps for zero to 7 days."
+        : null;
+
     public override void OnApplicationInitialization(Volo.Abp.ApplicationInitializationContext context)
     {
         if (ClockProblem(context.ServiceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<Volo.Abp.Timing.AbpClockOptions>>().Value) is { } clock)
         {
             throw new InvalidOperationException(clock);
+        }
+
+        if (ServiceClientProblem(context.ServiceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<GuardOptions>>().Value.ServiceClients) is { } clients)
+        {
+            throw new InvalidOperationException(clients);
         }
 
         // What Guard protects lives and dies with the key ring: a site that doesn't keep it doesn't start;

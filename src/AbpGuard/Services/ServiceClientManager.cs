@@ -6,6 +6,7 @@ using AbpGuard.Acting;
 using AbpGuard.Controllers;
 using AbpGuard.Domain;
 using OpenIddict.Abstractions;
+using OpenIddict.EntityFrameworkCore.Models;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Entities;
@@ -21,10 +22,13 @@ namespace AbpGuard.Services;
 /// </summary>
 [ExposeServices(typeof(IServiceClients), typeof(ServiceClientManager))]
 public class ServiceClientManager(GuardDb guardDb, SecurityLog audit, IGuardEventSink events, PersonalTokens tokens, ActingContext acting,
-    IOpenIddictApplicationManager applications, IOptions<GuardOptions> options, IOptions<GuardNames> names)
+    IOpenIddictApplicationManager applications, IOptions<GuardOptions> options, IOptions<GuardNames> names, Data.OidcDbContext oidc)
     : IServiceClients, ITransientDependency
 {
     private const string Base32 = "abcdefghijklmnopqrstuvwxyz234567";
+
+    /// <summary>The application property that says when a service client's application was made.</summary>
+    public const string MadeAtProperty = "made_at";
 
     /// <summary>How many characters of a secret after its prefix a list shows.</summary>
     private const int ShownCharacters = 8;
@@ -156,12 +160,9 @@ public class ServiceClientManager(GuardDb guardDb, SecurityLog audit, IGuardEven
         Guid applicationId = await guardDb.RunAsync(db => db.ServiceClients.Where(c => c.Id == clientId).Select(c => (Guid?)c.ApplicationId).FirstOrDefaultAsync(cancellationToken),
             cancellationToken: cancellationToken) ?? throw new EntityNotFoundException(typeof(ServiceClient), clientId);
 
-        // The application first: OpenIddict removes it with its tokens, so they stop at once. Asked again after a failure
-        // between the two, there's no application left and only the row goes.
-        if (await applications.FindByIdAsync(applicationId.ToString(), cancellationToken) is { } app)
-        {
-            await applications.DeleteAsync(app, cancellationToken);
-        }
+        // The application first, with its tokens, so they stop at once. Asked again after a failure between the two, there's
+        // no application left and only the row goes.
+        await DeleteApplicationAsync(oidc, applications, applicationId, cancellationToken);
 
         await guardDb.RunAsync(async db =>
         {
@@ -203,6 +204,30 @@ public class ServiceClientManager(GuardDb guardDb, SecurityLog audit, IGuardEven
 
             return client;
         }, requiresNew: true, cancellationToken, isTransactional: true);
+
+    /// <summary>
+    /// Deletes a service client's application with its tokens (and any permissions). The tokens go in the database at once,
+    /// and what this request's context read of them before is forgotten: a request that read the account's tokens and then
+    /// revoked them in bulk (its sessions ended) holds stale copies, and OpenIddict's delete would check them. The
+    /// application itself goes through OpenIddict, which forgets it in its cache too.
+    /// </summary>
+    internal static async Task DeleteApplicationAsync(Data.OidcDbContext oidc, IOpenIddictApplicationManager applications, Guid applicationId,
+        CancellationToken cancellationToken)
+    {
+        await oidc.Set<OpenIddictEntityFrameworkCoreToken<Guid>>().Where(t => t.Application!.Id == applicationId).ExecuteDeleteAsync(cancellationToken);
+        await oidc.Set<OpenIddictEntityFrameworkCoreAuthorization<Guid>>().Where(a => a.Application!.Id == applicationId).ExecuteDeleteAsync(cancellationToken);
+        foreach (Microsoft.EntityFrameworkCore.ChangeTracking.EntityEntry read in oidc.ChangeTracker.Entries()
+            .Where(e => e.Entity is OpenIddictEntityFrameworkCoreToken<Guid> { Application.Id: var t } && t == applicationId
+                || e.Entity is OpenIddictEntityFrameworkCoreAuthorization<Guid> { Application.Id: var a } && a == applicationId).ToList())
+        {
+            read.State = EntityState.Detached;
+        }
+
+        if (await applications.FindByIdAsync(applicationId.ToString(), cancellationToken) is { } app)
+        {
+            await applications.DeleteAsync(app, cancellationToken);
+        }
+    }
 
     /// <summary>Refused while the site hasn't turned service clients on: no secret is given that nothing would take.</summary>
     private void EnsureOn()
@@ -274,7 +299,12 @@ public class ServiceClientManager(GuardDb guardDb, SecurityLog audit, IGuardEven
             Permissions.GrantTypes.ClientCredentials,
             Permissions.Prefixes.Scope + options.Value.ApiScope,
         },
-        Properties = { [names.Value.AppKindProperty] = JsonSerializer.SerializeToElement(OAuthAgents.ServiceClient) },
+        Properties =
+        {
+            [names.Value.AppKindProperty] = JsonSerializer.SerializeToElement(OAuthAgents.ServiceClient),
+            // When it was made: retention removes one left without its row (a failure between the two) once it's old.
+            [MadeAtProperty] = JsonSerializer.SerializeToElement(DateTime.UtcNow),
+        },
     };
 
     /// <summary>The prefix and 20 random base32 characters (100 bits).</summary>

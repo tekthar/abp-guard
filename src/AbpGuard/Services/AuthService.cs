@@ -43,7 +43,8 @@ public class LoginRateLimiter(IGuardRateLimits limits) : ISingletonDependency
         }
     }
 
-    private async Task<bool> IpBlockedAsync(string? ip, CancellationToken cancellationToken) =>
+    /// <summary>Whether the address has had too many failures, whatever the usernames (or client IDs) it tried.</summary>
+    public async Task<bool> IpBlockedAsync(string? ip, CancellationToken cancellationToken = default) =>
         ip is not null && await limits.CountAsync(IpKey(ip), Window, cancellationToken) >= MaxFailures * 4;
 
     private static string UserKey(string username) => $"sign-in|u:{username}";

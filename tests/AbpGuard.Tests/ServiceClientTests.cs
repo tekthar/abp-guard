@@ -69,4 +69,15 @@ public class ServiceClientTests
         Assert.False(client.IsLocked(Now));
         Assert.False(client.Unlock(Now));
     }
+
+    [Fact]
+    public void A_site_with_service_client_settings_out_of_range_does_not_start()
+    {
+        Assert.Null(AbpGuardModule.ServiceClientProblem(new GuardServiceClientOptions()));
+        Assert.Contains("TokenMinutes is 4", AbpGuardModule.ServiceClientProblem(new GuardServiceClientOptions { TokenMinutes = 4 }));
+        Assert.Contains("TokenMinutes is 61", AbpGuardModule.ServiceClientProblem(new GuardServiceClientOptions { TokenMinutes = 61 }));
+        Assert.Null(AbpGuardModule.ServiceClientProblem(new GuardServiceClientOptions { TokenMinutes = 60 }));
+        Assert.Contains("TokensPerHour", AbpGuardModule.ServiceClientProblem(new GuardServiceClientOptions { TokensPerHour = 0 }));
+        Assert.Contains("Overlap", AbpGuardModule.ServiceClientProblem(new GuardServiceClientOptions { Overlap = TimeSpan.FromDays(8) }));
+    }
 }

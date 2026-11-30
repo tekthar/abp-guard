@@ -26,6 +26,9 @@ public class OidcDbContext(DbContextOptions<OidcDbContext> options) : DbContext(
                 entity.SetTableName("oidc_" + table["OpenIddict".Length..].ToLowerInvariant());
             }
         }
+
+        // A service client's rate limit counts its application's tokens of the last hour (0.11.0, docs/service-clients.md).
+        builder.Entity<OpenIddict.EntityFrameworkCore.Models.OpenIddictEntityFrameworkCoreToken<Guid>>().HasIndex("ApplicationId", "CreationDate");
     }
 }
 

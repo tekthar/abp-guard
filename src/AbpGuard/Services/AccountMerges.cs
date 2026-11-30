@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Casl;
 using Microsoft.EntityFrameworkCore;
@@ -168,7 +169,8 @@ public class AccountMergeService(GuardDb guardDb, IGuardExtensions extensions, I
 
             // Guard's own rows last: writing grants, memberships and accounts locks the permission stamp until
             // the transaction commits, so it's held for as short a time as possible.
-            steps.Insert(0, Step("guard", false, await GuardMergeAsync(db, source, survivor, actorId, ct)));
+            List<ServiceClient> deletedClients = [];
+            steps.Insert(0, Step("guard", false, await GuardMergeAsync(db, source, survivor, actorId, deletedClients, ct)));
 
             steps.AddRange(plugins.Select(p => new MergeStep { Key = p.Key, Plugin = true, State = "pending", At = DateTime.UtcNow }));
             record.Steps = steps;
@@ -185,6 +187,10 @@ public class AccountMergeService(GuardDb guardDb, IGuardExtensions extensions, I
             }
 
             await events.PublishAsync(new AccountMergedEto(record.Id, merge.SourceId, merge.SourceUsername, merge.SurvivorId, merge.SurvivorUsername, actorId is null), ct);
+            foreach (ServiceClient client in deletedClients)
+            {
+                await events.PublishAsync(new ServiceClientChangedEto(client.Id, client.AccountId, client.ClientId, client.Name, ServiceClientChanges.Deleted), ct);
+            }
             return (record, merge, wasActive);
         }, requiresNew: true, ct, isTransactional: true);
 
@@ -375,7 +381,8 @@ public class AccountMergeService(GuardDb guardDb, IGuardExtensions extensions, I
     /// Guard's own rows: grants and memberships added in Guard move (a duplicate of what the survivor has goes); the source's
     /// addresses become the survivor's, verified; its sign-ins end; accounts merged into it follow it to the survivor.
     /// </summary>
-    private static async Task<List<AccountMergeCount>> GuardMergeAsync(GuardDbContext db, Account source, Account survivor, Guid? actorId, CancellationToken ct)
+    private static async Task<List<AccountMergeCount>> GuardMergeAsync(GuardDbContext db, Account source, Account survivor, Guid? actorId,
+        List<ServiceClient> deletedClients, CancellationToken ct)
     {
         List<AccountMergeCount> counts = [];
 
@@ -498,6 +505,30 @@ public class AccountMergeService(GuardDb guardDb, IGuardExtensions extensions, I
         await db.PersonalAccessTokens.Where(t => t.RevokedBy == source.Id).ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedBy, survivor.Id), ct);
         // Service clients it made for service accounts are the survivor's doing too (0.11.0).
         await db.ServiceClients.Where(c => c.CreatedBy == source.Id).ExecuteUpdateAsync(s => s.SetProperty(c => c.CreatedBy, survivor.Id), ct);
+
+        // Its own service clients go, with their applications and tokens: a merged account never comes back, and the survivor
+        // doesn't quietly inherit another account's credentials. A host that wants the survivor to have one makes a new one.
+        deletedClients.AddRange(await db.ServiceClients.Where(c => c.AccountId == source.Id).ToListAsync(ct));
+        if (deletedClients.Count > 0)
+        {
+            Guid[] applications = [.. deletedClients.Select(c => c.ApplicationId)];
+            await db.Database.ExecuteSqlInterpolatedAsync($"""DELETE FROM guard.oidc_tokens WHERE "ApplicationId" = ANY({applications})""", ct);
+            await db.Database.ExecuteSqlInterpolatedAsync($"""DELETE FROM guard.oidc_authorizations WHERE "ApplicationId" = ANY({applications})""", ct);
+            await db.Database.ExecuteSqlInterpolatedAsync($"""DELETE FROM guard.oidc_applications WHERE "Id" = ANY({applications})""", ct);
+            db.ServiceClients.RemoveRange(deletedClients);
+            foreach (ServiceClient client in deletedClients)
+            {
+                db.SecurityEvents.Add(new SecurityEvent(Guid.NewGuid(), SecurityAuditTypes.ServiceClientDeleted, null, actorId,
+                    JsonSerializer.Serialize(new { client = client.Id, clientId = client.ClientId, name = client.Name, reason = "merged" }, JsonSerializerOptions.Web), null)
+                {
+                    TargetType = "Account",
+                    TargetId = source.Id,
+                    TargetName = source.Username,
+                });
+            }
+
+            counts.Add(new("clients", deletedClients.Count));
+        }
 
         // And its browsers' sessions, which a person signs in to again as the survivor.
         await db.WebSessions.Where(s => s.AccountId == source.Id && s.RevokedAt == null)

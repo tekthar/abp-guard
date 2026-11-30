@@ -130,8 +130,29 @@ public class AccountSessions(GuardDb guardDb, WebSessions web, IOpenIddictApplic
             }
         }
 
-        await audit.WriteAsync(SecurityAuditTypes.SessionsEnded, new AuditTarget("Account", accountId, null), new { browsers, apps, reason }, cancellationToken);
+        // A service account's clients' tokens stop with it (deactivated, locked, erased); the clients stay, so activating the
+        // account again brings them back.
+        int clients = await EndClientTokensAsync(accountId, cancellationToken);
+        await audit.WriteAsync(SecurityAuditTypes.SessionsEnded, new AuditTarget("Account", accountId, null),
+            clients > 0 ? new { browsers, apps, clients, reason } : new { browsers, apps, reason }, cancellationToken);
         return new SessionsEndedDto(browsers, apps);
+    }
+
+    /// <summary>Revokes the tokens of the account's service clients (each client's application's): how many clients had any.</summary>
+    public async Task<int> EndClientTokensAsync(Guid accountId, CancellationToken cancellationToken = default)
+    {
+        List<Guid> clientApps = await guardDb.RunAsync(db => db.ServiceClients.AsNoTracking().Where(c => c.AccountId == accountId).Select(c => c.ApplicationId)
+            .ToListAsync(cancellationToken), cancellationToken: cancellationToken);
+        int ended = 0;
+        foreach (Guid app in clientApps)
+        {
+            if (await tokens.RevokeByApplicationIdAsync(app.ToString(), cancellationToken) > 0)
+            {
+                ended++;
+            }
+        }
+
+        return ended;
     }
 
     /// <summary>
