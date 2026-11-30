@@ -189,11 +189,14 @@ public sealed record ServiceClientInfo(
 
 public sealed record NewServiceClientSecret(ServiceClientInfo Client, string Secret);
 
+public sealed record CheckedServiceClient(ServiceClientInfo Client, bool PreviousSecret);
+
 public interface IServiceClients
 {
     Task<NewServiceClientSecret> CreateAsync(ServiceClientInput input, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<ServiceClientInfo>> ListAsync(Guid accountId, CancellationToken cancellationToken = default);
     Task<ServiceClientInfo?> FindAsync(string clientId, CancellationToken cancellationToken = default);
+    Task<CheckedServiceClient?> CheckSecretAsync(string clientId, string secret, CancellationToken cancellationToken = default);
     Task<NewServiceClientSecret> NewSecretAsync(Guid clientId, TimeSpan? overlap = null, CancellationToken cancellationToken = default);
     Task EndPreviousSecretAsync(Guid clientId, CancellationToken cancellationToken = default);
     Task LockAsync(Guid clientId, DateTime until, CancellationToken cancellationToken = default);  // step 3: a hold
@@ -204,6 +207,22 @@ public interface IServiceClients
 
 - A name is unique within its account, compared ignoring case, at most 100 characters.
 - An account has at most 50 clients (`Guard:ServiceClients:PerAccount`).
+
+### A server acting on its own credentials
+
+Some of a host's endpoints let the server holding a client act on that client: the marketplace lets a linked site take
+a new secret, or end its own link. These check the secret itself, never a token. Otherwise a token that leaked for its
+ten minutes could mint a secret that outlives it by years, or cut the real server off.
+
+- **What the endpoint takes:** HTTP Basic with the `svc_` ID and the current `gss_` secret, and no bearer token.
+- **What it calls:** `IServiceClients.CheckSecretAsync`. This checks the secret as the token endpoint does: the switch
+  on; the address not blocked for failures nor locked out of the client; the client not held; its account active; the
+  current secret, or the previous one within its overlap.
+  - A wrong secret, or an ID that is no client's, counts against the address.
+  - The answer is the client, or null with nothing saying why. Answer null as the token endpoint answers: 401,
+    `invalid_client`.
+- **`PreviousSecret`** says the previous secret matched. A host may refuse that one for a new secret, so only the
+  holder of the current secret replaces it.
 
 `ServiceClientChangedEto` (made, new secret, deleted) lets a host keep its own records in step. For example, the
 marketplace's `LinkedSite` follows its client's deletion.

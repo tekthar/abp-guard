@@ -68,7 +68,7 @@ public static class OAuthAgents
 /// for other systems, public or confidential. A person sees and revokes the apps they've allowed.
 /// </summary>
 public sealed class OAuthApps(IOpenIddictApplicationManager applications, IOpenIddictAuthorizationManager authorizations, IOpenIddictTokenManager tokens,
-    ISecurityAudit audit, IGuardRateLimits limits, IOptions<GuardOptions> options, IOptions<GuardNames> names) : ITransientDependency
+    ISecurityAudit audit, IGuardRateLimits limits, IOptions<GuardOptions> options, IOptions<GuardNames> names, Data.OidcDbContext oidc) : ITransientDependency
 {
     private const int RegistrationsPerHour = 20;
 
@@ -143,8 +143,10 @@ public sealed class OAuthApps(IOpenIddictApplicationManager applications, IOpenI
     {
         object app = await FindAsync(clientId, cancellationToken);
         string? name = await applications.GetDisplayNameAsync(app, cancellationToken);
-        // OpenIddict removes the app with its permissions and tokens, in one transaction.
-        await applications.DeleteAsync(app, cancellationToken);
+        // Its tokens and permissions go in the database first, and this request's copies of them are forgotten: a request
+        // that read one of its tokens (validating it, say) holds a copy another request may have changed since, and
+        // OpenIddict's own delete would check it and fail.
+        await ServiceClientManager.DeleteApplicationAsync(oidc, applications, Guid.Parse((await applications.GetIdAsync(app, cancellationToken))!), cancellationToken);
         await audit.WriteAsync(SecurityAuditTypes.OAuthAppDeleted, new AuditTarget("OAuthApp", null, clientId), new { name }, cancellationToken);
     }
 

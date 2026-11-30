@@ -23,7 +23,7 @@ namespace AbpGuard.Services;
 [ExposeServices(typeof(IServiceClients), typeof(ServiceClientManager))]
 public class ServiceClientManager(GuardDb guardDb, SecurityLog audit, IGuardEventSink events, PersonalTokens tokens, ActingContext acting,
     IOpenIddictApplicationManager applications, IOptions<GuardOptions> options, IOptions<GuardNames> names, Data.OidcDbContext oidc,
-    IGuardRateLimits limits)
+    IGuardRateLimits limits, ServiceClientGrant grant)
     : IServiceClients, ITransientDependency
 {
     private const string Base32 = "abcdefghijklmnopqrstuvwxyz234567";
@@ -104,6 +104,12 @@ public class ServiceClientManager(GuardDb guardDb, SecurityLog audit, IGuardEven
         guardDb.RunAsync(async db =>
             await db.ServiceClients.AsNoTracking().FirstOrDefaultAsync(c => c.ClientId == clientId, cancellationToken) is { } client ? Info(client) : null,
             cancellationToken: cancellationToken);
+
+    public async Task<CheckedServiceClient?> CheckSecretAsync(string clientId, string secret, CancellationToken cancellationToken = default) =>
+        await grant.CheckClientSecretAsync(clientId ?? "", secret ?? "", cancellationToken) is { } matched
+        && await FindAsync(clientId!, cancellationToken) is { } client && client.Id == matched.Client
+            ? new CheckedServiceClient(client, matched.Previous)
+            : null;
 
     public async Task<NewServiceClientSecret> NewSecretAsync(Guid clientId, TimeSpan? overlap = null, CancellationToken cancellationToken = default)
     {
@@ -282,7 +288,7 @@ public class ServiceClientManager(GuardDb guardDb, SecurityLog audit, IGuardEven
         }, requiresNew: true, cancellationToken, isTransactional: true);
 
     /// <summary>
-    /// Deletes a service client's application with its tokens (and any permissions). The tokens go in the database at once,
+    /// Deletes an application with its tokens and permissions: a service client's, or an app OAuthApps removes. The tokens go in the database at once,
     /// and what this request's context read of them before is forgotten: a request that read the account's tokens and then
     /// revoked them in bulk (its sessions ended) holds stale copies, and OpenIddict's delete would check them. The
     /// application itself goes through OpenIddict, which forgets it in its cache too.

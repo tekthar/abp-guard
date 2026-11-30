@@ -23,19 +23,30 @@ change the API.
 - **A hold** (`IServiceClients.LockAsync(clientId, until)`, `POST …/clients/{clientId}/lock`): a reversible pause, in the
   future and at most a year away, that keeps every address out and stops the client's live tokens at once. Audited as
   `service-client.held`, apart from `service-client.locked` (wrong secrets locking an address).
+- **A server's check of its own secret** (`IServiceClients.CheckSecretAsync(clientId, secret)`, docs/service-clients.md
+  "A server acting on its own credentials"): for a host's endpoints where the server holding a client acts on it (a new
+  secret, ending its link). Such an endpoint proves the secret, never a token, so a leaked token can't mint a secret.
+  It is checked as at the token endpoint: the switch, the address's blocks and locks, a hold, the account, and both
+  secrets within the overlap. A failure counts against the address. The answer says when the previous secret matched,
+  so a host can keep a new secret to the holder of the current one.
 
 ### Changed
 
 - **Unlocking a service client** (`IServiceClients.UnlockAsync`) also lets back in each address that wrong secrets
   locked out of it, found from its `service-client.locked` entries within the lockout; the `service-client.unlocked`
   entry names them (`addresses`) and says whether a hold ended (`held`). Before, it ended only a deliberate lock.
-- **`IServiceClients` has a new member, `LockAsync`:** a host's own implementation or stand-in adds it.
+- **`IServiceClients` has new members, `LockAsync` and `CheckSecretAsync`:** a host's own implementation or stand-in
+  adds them.
 
 ### Fixed
 
 - **The OAuth consent page's `{lang}`** (`Guard:Pages:Consent`, as `/{lang}/oauth/consent`) is filled in with the
   person's language (the web's language cookie, else the request's, when the site has it; else the site's first), as a
   mailed link's is. It was sent as written.
+- **Deleting an OAuth app** (`OAuthApps.DeleteAsync`) in a request that had read one of its tokens failed with
+  OpenIddict's `ConcurrencyException` when another request had changed that token meanwhile. The app's tokens and
+  permissions now go first, in the database, and the request's stale copies are forgotten, as a service client's
+  delete already did.
 
 ## [0.12.0] - 2026-11-30
 

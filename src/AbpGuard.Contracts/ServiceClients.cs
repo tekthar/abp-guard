@@ -30,6 +30,12 @@ public sealed record ServiceClientInfo(
 public sealed record NewServiceClientSecret(ServiceClientInfo Client, string Secret);
 
 /// <summary>
+/// A client whose own secret <see cref="IServiceClients.CheckSecretAsync"/> accepted, and whether it was the previous one,
+/// still in its overlap: a host may take that one for reading and refuse it for what only the current holder may do.
+/// </summary>
+public sealed record CheckedServiceClient(ServiceClientInfo Client, bool PreviousSecret);
+
+/// <summary>
 /// Service clients (0.11.0): another server takes short access tokens as a service account, with OAuth's client
 /// credentials, for as long as the link lasts. Each call is audited as whoever the host acts for; the host decides who
 /// may ask and which step-up it takes. Off unless the site turns on <c>Guard:Features:ServiceClients</c>: then making a
@@ -49,6 +55,16 @@ public interface IServiceClients
 
     /// <summary>The client with this client ID (<c>svc_…</c>), or null.</summary>
     Task<ServiceClientInfo?> FindAsync(string clientId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Checks a client's own secret, for a host's endpoints where the server holding it acts on its own credentials (a new
+    /// secret, ending its link): proof that it holds the secret, which a token alone isn't, since a leaked token would
+    /// otherwise mint a secret that outlives it. Checked as the token endpoint checks it: the switch on, the address not
+    /// blocked or locked out of the client, the client not held, its account active, the current secret or the previous
+    /// one within its overlap; a wrong secret or an ID that isn't a client's counts against the address. The client, or
+    /// null with nothing saying why, which the host answers as the token endpoint does (401 <c>invalid_client</c>).
+    /// </summary>
+    Task<CheckedServiceClient?> CheckSecretAsync(string clientId, string secret, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// A new secret, given once. The current one keeps working for <paramref name="overlap"/> (a day by default, at most 7;

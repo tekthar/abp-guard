@@ -83,6 +83,34 @@ public class ServiceClientGrant(GuardDb guardDb, OidcDbContext oidc, SecurityLog
     }
 
     /// <summary>
+    /// A host's check of a client's own secret, by its client ID (<see cref="IServiceClients.CheckSecretAsync"/>): what
+    /// the token endpoint checks, both halves. An address blocked for failures is refused before any lookup, an ID that
+    /// isn't a client's counts against it, then <see cref="CheckSecretAsync"/>, then the account that holds it. The
+    /// client's row and whether the previous secret matched, or null.
+    /// </summary>
+    internal async Task<(Guid Client, bool Previous)?> CheckClientSecretAsync(string clientId, string secret, CancellationToken cancellationToken)
+    {
+        string? ip = http.HttpContext?.Connection.RemoteIpAddress?.ToString();
+        if (!On || await signIns.IpBlockedAsync(ip, cancellationToken))
+        {
+            return null;
+        }
+
+        var found = await guardDb.RunAsync(db => db.ServiceClients.AsNoTracking().Where(c => c.ClientId == clientId)
+            .Join(db.Accounts.AsNoTracking(), c => c.AccountId, a => a.Id, (c, a) => new { c.ApplicationId, Account = a })
+            .FirstOrDefaultAsync(cancellationToken), cancellationToken: cancellationToken);
+        if (found is null)
+        {
+            await signIns.RecordFailureAsync(ip, cancellationToken);
+            return null;
+        }
+
+        return await CheckSecretAsync(found.ApplicationId.ToString(), secret, cancellationToken) && Holds(found.Account) && _matched is { } matched
+            ? (matched.Id, matched.Match == SecretMatch.Previous)
+            : null;
+    }
+
+    /// <summary>
     /// A wrong secret. The client ID isn't secret, so a client-wide lock would let anyone keep the real server out:
     /// it counts against the address it came from instead, in the sign-in limits (whose block, checked before any lookup,
     /// stops a guesser) and toward that address's lock on this client. Only the server that takes the lock audits it.
