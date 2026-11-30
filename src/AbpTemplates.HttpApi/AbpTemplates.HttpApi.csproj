@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>AbpTemplates.HttpApi: the templates' HTTP API (api/templates): message templates and their admins' texts for the site and a scope, with previews; document templates, made, changed, removed and previewed as HTML or a PDF. Who may manage which is the host's (ITemplateRights); site admins by default.</Description>
+    <PackageTags>abp;templates;liquid;pdf;documents;http;api</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Volo.Abp.AspNetCore.Mvc" Version="$(AbpVersion)" />
+    <ProjectReference Include="..\AbpTemplates\AbpTemplates.csproj" />
+    <ProjectReference Include="..\AbpGuard.Acting\AbpGuard.Acting.csproj" />
+  </ItemGroup>
+
+</Project>

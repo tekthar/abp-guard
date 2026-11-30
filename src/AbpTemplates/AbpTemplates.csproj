@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>AbpTemplates: templates for an ABP app on .NET 10 and EF Core. Liquid, sandboxed (no files, no reflection, capped steps and output), over Markdown whose values can't change its structure; texts by language that admins word for the site or a scope over the built-in ones, checked before they're saved and previewed with a sample; and document templates, HTML filled from checked JSON data in a page that loads and runs nothing, made into PDFs through Gotenberg.</Description>
+    <PackageTags>abp;templates;liquid;markdown;pdf;gotenberg;documents;localization;efcore</PackageTags>
+    <!-- The Markdown encoder overrides TextEncoder, whose API takes pointers. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- PostgreSQL, as AbpGuard: a key unique among the site's rows too (NULLS NOT DISTINCT). -->
+    <PackageReference Include="Volo.Abp.EntityFrameworkCore.PostgreSql" Version="$(AbpVersion)" />
+    <PackageReference Include="Fluid.Core" Version="2.40.0" />
+    <PackageReference Include="Markdig" Version="1.4.0" />
+    <PackageReference Include="JsonSchema.Net" Version="9.4.0" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AbpTemplates.Tests" />
+  </ItemGroup>
+
+</Project>

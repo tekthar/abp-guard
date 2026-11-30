@@ -42,6 +42,10 @@ instead of writing its own security. Nothing in it assumes one product: every na
   teams' channels. The application renders and sends, or, since 0.12.0, leaves it to AbpNotify's outbox: mail by SMTP
   or a pickup folder, templates in each person's language, retries, and a log (`AbpNotify.Guard` sends Guard's mail
   through it). A plugin adds a channel with `AbpNotify.Contracts` alone.
+- **Templates** (`AbpTemplates`, since 0.14.0): sandboxed Liquid over Markdown whose values can't change its structure;
+  texts by language that admins word for the site or a scope over the built-in ones, checked before they're kept; and
+  document templates, HTML filled from checked JSON data in a page that loads and runs nothing, made into PDFs through
+  Gotenberg. `AbpTemplates.Notify` makes AbpNotify's outbox render through it ([docs/templates.md](docs/templates.md)).
 
 Guard keeps its tables in the `guard` schema of the host's database, or in a database of its own.
 
@@ -61,6 +65,9 @@ On [nuget.org](https://www.nuget.org/packages?q=AbpGuard):
 | `AbpNotify` | Notices (since 0.10.0), on AbpConnections: the tables' model for the host's own context, the store, the sender, people's addresses, phones and push, Slack and Teams. Since 0.12.0, mail, the outbox, templates and the log (`AddNotifyMail`). |
 | `AbpNotify.HttpApi` | Notices over HTTP under `api/notify` (since 0.10.0); `AbpNotifyHttpApiModule` brings `AbpNotifyModule`. |
 | `AbpNotify.Guard` | Guard's mail through AbpNotify's outbox (since 0.12.0): Guard's texts as templates, codes on the person's channels, the log in Guard's data map. |
+| `AbpTemplates` | Templates (since 0.14.0): the Liquid engine, the catalog, admins' texts by scope and language, document templates and PDFs through Gotenberg, the tables' model. |
+| `AbpTemplates.HttpApi` | Templates over HTTP under `api/templates` (since 0.14.0); `AbpTemplatesHttpApiModule` brings `AbpTemplatesModule`. |
+| `AbpTemplates.Notify` | AbpNotify's outbox on AbpTemplates (since 0.14.0): every message rendered through it, AbpNotify's templates in its catalog. |
 
 Guard runs on ASP.NET Core. A project that references these packages, a class library or a test project among them,
 should be a web project (`Microsoft.NET.Sdk.Web`) or name the framework: `<FrameworkReference

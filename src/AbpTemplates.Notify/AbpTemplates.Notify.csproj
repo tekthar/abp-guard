@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>AbpTemplates.Notify: AbpNotify's outbox renders through AbpTemplates (Liquid, admins' texts for the site and a scope, each reader's language), in place of its own placeholders. The templates AbpNotify and the packages on it register (AbpGuard's mail among them) come along, so admins can word them too.</Description>
+    <PackageTags>abp;templates;notifications;mail;liquid</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AbpTemplates\AbpTemplates.csproj" />
+    <ProjectReference Include="..\AbpNotify\AbpNotify.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -10,6 +10,9 @@
     <Project Path="src/AbpNotify/AbpNotify.csproj" />
     <Project Path="src/AbpNotify.HttpApi/AbpNotify.HttpApi.csproj" />
     <Project Path="src/AbpNotify.Guard/AbpNotify.Guard.csproj" />
+    <Project Path="src/AbpTemplates/AbpTemplates.csproj" />
+    <Project Path="src/AbpTemplates.HttpApi/AbpTemplates.HttpApi.csproj" />
+    <Project Path="src/AbpTemplates.Notify/AbpTemplates.Notify.csproj" />
   </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/AbpGuard.SampleHost/AbpGuard.SampleHost.csproj" />
@@ -19,5 +22,6 @@
     <Project Path="tests/AbpGuard.Host.Tests/AbpGuard.Host.Tests.csproj" />
     <Project Path="tests/AbpConnections.Tests/AbpConnections.Tests.csproj" />
     <Project Path="tests/AbpNotify.Tests/AbpNotify.Tests.csproj" />
+    <Project Path="tests/AbpTemplates.Tests/AbpTemplates.Tests.csproj" />
   </Folder>
 </Solution>

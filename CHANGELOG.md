@@ -4,6 +4,26 @@ All notable changes to AbpGuard (Toda.Guard until 0.1.0) are written here. The f
 and the packages follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html): before 1.0, a minor version may
 change the API.
 
+## [Unreleased]
+
+### Added
+
+- **Templates** (`AbpTemplates`, `AbpTemplates.HttpApi`, `AbpTemplates.Notify`; [docs/templates.md](docs/templates.md)):
+  - sandboxed Liquid (no files, no reflection, capped steps, recursion and output) over Markdown, whose values are
+    escaped so they can't change a message's structure; HTML for documents, whose values (and `raw`) are escaped;
+  - message templates registered in code (`AbpTemplatesOptions.Add`), with texts that admins word for the site or a
+    scope, layered over the built-in ones language by language, checked before they're kept (the site's languages, a
+    mail's subject, parsing and rendering with the sample), and previewed;
+  - document templates, the site's or a scope's: HTML, CSS, a JSON Schema for the data and a sample, filled in a page
+    that loads and runs nothing, and made into PDFs through Gotenberg (`Templates:Documents:Gotenberg:Url`);
+  - seams: `ITemplateLanguages`, `ITemplateSite` (time zone, globals), `ITemplateAudit`, and `ITemplateRights` for the
+    API (`api/templates`, `docs/openapi/abptemplates.json`);
+  - `AbpTemplates.Notify`: AbpNotify's outbox renders through AbpTemplates, keeping its contract (the reader's language,
+    then without its region, then the default; a missing or broken template fails the message with its reason; secrets
+    per template), with the templates registered for AbpNotify's renderer in the catalog.
+  - The tables' names and the scope's column are the application's (`ConfigureTemplates(schema, tables, scopeColumn)`),
+    so tables made before keep theirs.
+
 ## [0.13.0] - 2026-11-30
 
 ### Added
