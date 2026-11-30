@@ -4,6 +4,35 @@ All notable changes to AbpGuard (Toda.Guard until 0.1.0) are written here. The f
 and the packages follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html): before 1.0, a minor version may
 change the API.
 
+## [Unreleased]
+
+### Added
+
+- **Service clients in Guard's administration** (`api/guard/service-accounts/{id}/clients`, docs/service-clients.md):
+  a site admin lists a service account's clients, makes one (its secret shown once), gives one a new secret
+  (`overlapHours`, 0 to 168, for how long the old one keeps working), ends the previous secret, holds, unlocks and
+  deletes one. A client that isn't the account's answers 404.
+  - Only making a client or a secret needs `Guard:Features:ServiceClients` on, so a site that turns it off still lists,
+    holds, unlocks and deletes what it made.
+  - Only what gives access (making a client, a new secret, unlocking) takes the `service-accounts` step-up. Holding,
+    ending a previous secret and deleting are the safe direction and take none.
+- **A hold** (`IServiceClients.LockAsync(clientId, until)`, `POST …/clients/{clientId}/lock`): a reversible pause, in the
+  future and at most a year away, that keeps every address out and stops the client's live tokens at once. Audited as
+  `service-client.held`, apart from `service-client.locked` (wrong secrets locking an address).
+
+### Changed
+
+- **Unlocking a service client** (`IServiceClients.UnlockAsync`) also lets back in each address that wrong secrets
+  locked out of it, found from its `service-client.locked` entries within the lockout; the `service-client.unlocked`
+  entry names them (`addresses`) and says whether a hold ended (`held`). Before, it ended only a deliberate lock.
+- **`IServiceClients` has a new member, `LockAsync`:** a host's own implementation or stand-in adds it.
+
+### Fixed
+
+- **The OAuth consent page's `{lang}`** (`Guard:Pages:Consent`, as `/{lang}/oauth/consent`) is filled in with the
+  person's language (the web's language cookie, else the request's, when the site has it; else the site's first), as a
+  mailed link's is. It was sent as written.
+
 ## [0.12.0] - 2026-11-30
 
 ### Added
