@@ -3,6 +3,11 @@
 Status: **draft, reviewed twice (22 Nov: the secret check moved to the application manager; audit, token rows, rate limit, merges, app lists; then the limit claims in the form ActingContext reads, client tokens with apps off, atomic counters, the rate limit counted from token rows, the amr note)** (22 Nov 2026). Built on main after 0.10.0: step 1 (the table, the secrets and
 `IServiceClients`) and step 2 (the grant and the handlers) done 30 Nov 2026. What step 2 found is under "As built".
 
+**In 0.11.0:** steps 1 and 2, off by default (`Guard:Features:ServiceClients`). A host makes and manages clients through
+`IServiceClients`. Steps 3 to 5 come in a later release: Guard's admin endpoints and their OpenAPI, the panel in
+@abpjs/ui, and the full upgrading notes. Until then there's no screen or endpoint for clients, and a deliberate lock
+(`LockedUntil`) is set only by the host, in the database.
+
 ## Why
 
 A host sometimes has to let another server act as one of its service accounts for as long as the link lasts. A plugin
