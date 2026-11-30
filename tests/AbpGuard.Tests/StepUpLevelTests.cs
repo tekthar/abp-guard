@@ -19,12 +19,13 @@ public class StepUpLevelTests
         public Task<TimeSpan> WindowAsync(CancellationToken cancellationToken = default) => Task.FromResult(TimeSpan.FromMinutes(10));
     }
 
-    private sealed class Levels(StepUpStrongCategories strong, bool hasStrong) : IStepUpLevels
+    private sealed class Levels(StepUpStrongCategories strong, bool hasStrong, StepUpMethods? strongWays = null) : IStepUpLevels
     {
         public bool IsStrong(string? category) => strong.Includes(category);
 
         public Task<StepUpMethods> MethodsAsync(Guid accountId, string level, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new StepUpMethods(level == StepUpLevels.Strong ? (hasStrong ? ["passkey"] : []) : hasStrong ? ["passkey", "password"] : ["password"], hasStrong));
+            Task.FromResult(level == StepUpLevels.Strong && strongWays is not null ? strongWays
+                : new StepUpMethods(level == StepUpLevels.Strong ? (hasStrong ? ["passkey"] : []) : hasStrong ? ["passkey", "password"] : ["password"], hasStrong));
     }
 
     private sealed class Publishing : IStepUpTokenPolicy
@@ -33,7 +34,7 @@ public class StepUpLevelTests
     }
 
     private static StepUpGuard Guard(TimeSpan? proved = null, TimeSpan? strongly = null, TimeSpan? recovered = null, bool hasStrong = true, string? strong = null,
-        bool token = false, IStepUpTokenPolicy? tokens = null)
+        bool token = false, IStepUpTokenPolicy? tokens = null, StepUpMethods? strongWays = null)
     {
         List<Claim> claims = [new("sub", Person.ToString())];
         string At(TimeSpan ago) => DateTimeOffset.UtcNow.Subtract(ago).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -58,7 +59,7 @@ public class StepUpLevelTests
         }
 
         ActingContext acting = new(new HttpContextAccessor { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(claims, "test")) } });
-        return new StepUpGuard(acting, new Window(), new Levels(StepUpStrongCategories.Parse(strong), hasStrong), tokens);
+        return new StepUpGuard(acting, new Window(), new Levels(StepUpStrongCategories.Parse(strong), hasStrong, strongWays), tokens);
     }
 
     private static async Task<UserFriendlyException> RefusedAsync(Func<Task> step) => await Assert.ThrowsAsync<UserFriendlyException>(step);
@@ -105,6 +106,20 @@ public class StepUpLevelTests
         UserFriendlyException none = await RefusedAsync(() => Guard(proved: TimeSpan.FromSeconds(5), hasStrong: false).EnsureAsync(StepUpCategories.Security));
         Assert.Equal(GuardErrorCodes.StrongFactorRequired, none.Code);
         Assert.Equal(StepUpCategories.Security, none.Data["category"]);
+    }
+
+    [Theory]
+    [InlineData("passkey", false, "Confirm it's you with your passkey.")]
+    [InlineData("passkey", true, "Confirm it's you with your passkey.")]
+    [InlineData("app", false, "Confirm it's you with your password and authenticator app.")]
+    [InlineData("app", true, "Confirm it's you with your authenticator app.")]
+    [InlineData("passkey,app", false, "Confirm it's you with your passkey, or your password and authenticator app.")]
+    [InlineData("passkey,app", true, "Confirm it's you with your passkey or your authenticator app.")]
+    public async Task A_strong_ask_names_only_the_ways_the_person_has(string ways, bool appCodeAlone, string message)
+    {
+        StepUpMethods methods = new(ways.Split(','), true, appCodeAlone);
+        UserFriendlyException refused = await RefusedAsync(() => Guard(proved: TimeSpan.FromSeconds(5), strongWays: methods).EnsureAsync(StepUpCategories.Roles));
+        Assert.Equal(message, refused.Message);
     }
 
     [Fact]

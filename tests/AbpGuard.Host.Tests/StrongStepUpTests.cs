@@ -140,7 +140,7 @@ public sealed class StrongStepUpTests : IAsyncLifetime
         {
             JsonElement error = asked.RootElement.GetProperty("error");
             Assert.True(error.GetProperty("data").GetProperty("appCodeAlone").GetBoolean());
-            Assert.Equal("Confirm it's you with your passkey or your authenticator app.", error.GetProperty("message").GetString());
+            Assert.Equal("Confirm it's you with your authenticator app.", error.GetProperty("message").GetString());
         }
 
         // No code, then a wrong one: refused, and the session goes on.
@@ -196,7 +196,7 @@ public sealed class StrongStepUpTests : IAsyncLifetime
         {
             JsonElement error = asked.RootElement.GetProperty("error");
             Assert.False(error.GetProperty("data").GetProperty("appCodeAlone").GetBoolean());
-            Assert.Equal("Confirm it's you with your passkey, or your password and authenticator app.", error.GetProperty("message").GetString());
+            Assert.Equal("Confirm it's you with your password and authenticator app.", error.GetProperty("message").GetString());
         }
 
         string code = Totp.Code(secret, Totp.StepAt(DateTimeOffset.UtcNow.AddSeconds(30)));

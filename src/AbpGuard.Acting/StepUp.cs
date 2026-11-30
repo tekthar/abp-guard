@@ -235,15 +235,27 @@ public class StepUpGuard(ActingContext acting, IStepUpPolicy policy, IStepUpLeve
                 .WithData("category", category!);
         }
 
-        string message = !strong ? "Confirm your password to do this."
-            : methods.AppCodeAlone ? "Confirm it's you with your passkey or your authenticator app."
-            : "Confirm it's you with your passkey, or your password and authenticator app.";
+        string message = !strong ? "Confirm your password to do this." : StrongAsk(methods);
         throw new UserFriendlyException(message, GuardErrorCodes.StepUpRequired)
             .WithData("level", strong ? StepUpLevels.Strong : StepUpLevels.Password)
             .WithData("category", category!)
             .WithData("methods", methods.Methods.ToArray())
             .WithData("appCodeAlone", methods.AppCodeAlone)
             .WithData("maxAgeSeconds", (int)window.TotalSeconds);
+    }
+
+    /// <summary>A strong step-up's ask, naming only the strong ways the person has: a passkey, the app (with the password, or alone).</summary>
+    private static string StrongAsk(StepUpMethods methods)
+    {
+        bool passkey = methods.Methods.Contains("passkey"), app = methods.Methods.Contains("app");
+        string withApp = methods.AppCodeAlone ? "your authenticator app" : "your password and authenticator app";
+        return (passkey, app) switch
+        {
+            (true, true) when methods.AppCodeAlone => "Confirm it's you with your passkey or your authenticator app.",
+            (true, true) => "Confirm it's you with your passkey, or your password and authenticator app.",
+            (false, true) => $"Confirm it's you with {withApp}.",
+            _ => "Confirm it's you with your passkey.",
+        };
     }
 }
 

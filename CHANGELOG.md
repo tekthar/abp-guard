@@ -4,6 +4,14 @@ All notable changes to AbpGuard (Toda.Guard until 0.1.0) are written here. The f
 and the packages follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html): before 1.0, a minor version may
 change the API.
 
+## [Unreleased]
+
+### Fixed
+
+- **A strong step-up's message names only the ways the person has:** "Confirm it's you with your passkey." for someone
+  with only a passkey, "…with your authenticator app." (or "…your password and authenticator app.") for someone with
+  only the app; both, as before, for someone with both. The error's data (`methods`, `appCodeAlone`) is unchanged.
+
 ## [0.10.0] - 2026-11-29
 
 ### Added
