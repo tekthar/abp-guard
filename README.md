@@ -59,6 +59,13 @@ On [nuget.org](https://www.nuget.org/packages?q=AbpGuard):
 | `AbpNotify` | Notices (since 0.10.0), on AbpConnections: the tables' model for the host's own context, the store, the sender, people's addresses, phones and push, Slack and Teams. |
 | `AbpNotify.HttpApi` | Notices over HTTP under `api/notify` (since 0.10.0); `AbpNotifyHttpApiModule` brings `AbpNotifyModule`. |
 
+Guard runs on ASP.NET Core. A project that references these packages, a class library or a test project among them,
+should be a web project (`Microsoft.NET.Sdk.Web`) or name the framework: `<FrameworkReference
+Include="Microsoft.AspNetCore.App" />`. Restore then prunes the packages the framework already provides. Without it,
+restore brings the older copies that OpenIddict and Fido2NetLib name (`System.Security.Cryptography.Xml`,
+`System.Formats.Cbor`) and NuGet warns about them (NU1902, NU1903). At run time an up-to-date ASP.NET Core runtime's own
+copies are used either way.
+
 Coming from ABP's module template? [Where ABP's layers are in this repository](docs/abp-layers.md).
 
 ## Use it in a host
