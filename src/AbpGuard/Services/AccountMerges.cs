@@ -496,6 +496,8 @@ public class AccountMergeService(GuardDb guardDb, IGuardExtensions extensions, I
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAt, now).SetProperty(t => t.RevokedBy, actorId), ct)));
         await db.PersonalAccessTokens.Where(t => t.CreatedBy == source.Id).ExecuteUpdateAsync(s => s.SetProperty(t => t.CreatedBy, survivor.Id), ct);
         await db.PersonalAccessTokens.Where(t => t.RevokedBy == source.Id).ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedBy, survivor.Id), ct);
+        // Service clients it made for service accounts are the survivor's doing too (0.11.0).
+        await db.ServiceClients.Where(c => c.CreatedBy == source.Id).ExecuteUpdateAsync(s => s.SetProperty(c => c.CreatedBy, survivor.Id), ct);
 
         // And its browsers' sessions, which a person signs in to again as the survivor.
         await db.WebSessions.Where(s => s.AccountId == source.Id && s.RevokedAt == null)

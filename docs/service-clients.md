@@ -1,7 +1,7 @@
 # Service clients (AbpGuard 0.11.0): design for review
 
-Status: **draft, reviewed twice (22 Nov: the secret check moved to the application manager; audit, token rows, rate limit, merges, app lists; then the limit claims in the form ActingContext reads, client tokens with apps off, atomic counters, the rate limit counted from token rows, the amr note)** (22 Nov 2026). No code yet; it's built on main after
-0.10.0 lands.
+Status: **draft, reviewed twice (22 Nov: the secret check moved to the application manager; audit, token rows, rate limit, merges, app lists; then the limit claims in the form ActingContext reads, client tokens with apps off, atomic counters, the rate limit counted from token rows, the amr note)** (22 Nov 2026). Built on main after 0.10.0: step 1 (the table, the secrets and
+`IServiceClients`) done 30 Nov 2026.
 
 ## Why
 
@@ -68,7 +68,8 @@ a wrong secret:**
      audited.
    - **What it counts:** the client's application's `oidc_tokens` rows made in the last hour. That's exact across
      servers and survives restarts, where an in-memory counter would allow 60 per replica. It needs an index on
-     `oidc_tokens (application_id, creation_date)`, added by the same migration.
+     `oidc_tokens (application_id, creation_date)`. That table is OpenIddict's context's, so the index comes with the
+     rate limit in step 2, as a migration of that context.
 
 **What goes in the security log, and what doesn't** (review, 22 Nov: one row per token would be 144 a day per client):
 - **Audited:**
@@ -220,13 +221,16 @@ separate work. The texts go into all of the area's languages in the same change.
 ## Data
 
 One table, `guard.service_clients`, in Guard's own context (migration `ServiceClients`):
-- `id`, `account_id`, `name`, `client_id` (unique), `application_id` (OpenIddict's);
+- `id`, `account_id`, `name`, `client_id` (unique), `application_id` (OpenIddict's, unique);
 - `secret_hash` and `secret_prefix`, `secret_made_at`;
 - `previous_secret_hash` and `previous_secret_ends_at`;
-- `access`, `resource_ids` (jsonb) and `tools` (jsonb);
+- `access`, `resource_ids` (uuid[]) and `tools` (text[]), as personal tokens keep them;
 - `created_at`, `created_by`;
-- `last_used_at`, `last_used_from` and `recent_addresses` (jsonb, the last 5);
+- `last_used_at`, `last_used_from` and `recent_addresses` (text[], the last 5);
 - `failed_count`, `failed_since` and `locked_until`.
+
+Columns are named as Guard's other tables' are (`AccountId`, `SecretHash`, …). A unique index on `("AccountId",
+lower("Name"))` holds a name unique within its account when two servers make one at once.
 
 **Personal data.** `created_by` is a person, so the privacy map lists it with the other admin-made records. The last
 address used is the client server's, not a person's.

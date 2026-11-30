@@ -65,6 +65,16 @@ public static class SecurityAuditTypes
     public const string TokenRegenerated = "token.regenerated";
     public const string TokenSettingsChanged = "settings.tokens";
 
+    /// <summary>
+    /// A service client (0.11.0): made, given a new secret, its previous secret ended early, unlocked, deleted. The
+    /// target is its service account; the detail names the client.
+    /// </summary>
+    public const string ServiceClientCreated = "service-client.created";
+    public const string ServiceClientNewSecret = "service-client.secret";
+    public const string ServiceClientPreviousSecretEnded = "service-client.previous-secret-ended";
+    public const string ServiceClientUnlocked = "service-client.unlocked";
+    public const string ServiceClientDeleted = "service-client.deleted";
+
     /// <summary>A person signed out everywhere else, or an admin locked the account: its sessions ended.</summary>
     public const string SessionsEnded = "auth.sessions.ended";
 

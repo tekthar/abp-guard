@@ -50,6 +50,12 @@ public static class OAuthAgents
     public const string Made = "admin";
 
     /// <summary>
+    /// A service client's application (0.11.0): made and changed only through IServiceClients, so Guard's lists of apps,
+    /// the consent page and deleting an app all pass it by.
+    /// </summary>
+    public const string ServiceClient = "service-client";
+
+    /// <summary>
     /// What an app a person allows is granted: the host's API (GuardOptions.ApiScope), and refreshing (a refresh token)
     /// only when the app asked for it.
     /// </summary>
@@ -111,14 +117,14 @@ public sealed class OAuthApps(IOpenIddictApplicationManager applications, IOpenI
         return new NewOAuthAppDto(dto, secret);
     }
 
-    /// <summary>Every app but the host's own web server, newest last.</summary>
+    /// <summary>Every app but the host's own web server and service clients' applications, newest last.</summary>
     public async Task<List<OAuthAppDto>> ListAsync(CancellationToken cancellationToken)
     {
         List<OAuthAppDto> apps = [];
         // Read each list whole before asking more of the store: one query at a time on its connection.
         foreach (object app in await All(applications.ListAsync(count: 500, offset: null, cancellationToken)))
         {
-            if (await applications.GetClientIdAsync(app, cancellationToken) != options.Value.Clients.Web)
+            if (await applications.GetClientIdAsync(app, cancellationToken) != options.Value.Clients.Web && !await IsServiceClientAsync(app, cancellationToken))
             {
                 apps.Add(await ToDtoAsync(app, cancellationToken));
             }
@@ -126,6 +132,11 @@ public sealed class OAuthApps(IOpenIddictApplicationManager applications, IOpenI
 
         return apps;
     }
+
+    /// <summary>Whether an application row is a service client's, which only IServiceClients makes and changes.</summary>
+    private async Task<bool> IsServiceClientAsync(object app, CancellationToken cancellationToken) =>
+        (await applications.GetPropertiesAsync(app, cancellationToken)).TryGetValue(names.Value.AppKindProperty, out JsonElement kind)
+        && kind.ValueKind == JsonValueKind.String && kind.GetString() == OAuthAgents.ServiceClient;
 
     /// <summary>Removes an app: everyone's permission for it ends, and its tokens stop working.</summary>
     public async Task DeleteAsync(string clientId, CancellationToken cancellationToken)
@@ -268,6 +279,7 @@ public sealed class OAuthApps(IOpenIddictApplicationManager applications, IOpenI
 
     private async Task<object> FindAsync(string clientId, CancellationToken cancellationToken) =>
         clientId != options.Value.Clients.Web && await applications.FindByClientIdAsync(clientId, cancellationToken) is { } app
+            && !await IsServiceClientAsync(app, cancellationToken)
             ? app
             : throw new EntityNotFoundException("There's no such app.");
 

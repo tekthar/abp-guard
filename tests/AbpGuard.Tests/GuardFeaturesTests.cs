@@ -5,7 +5,7 @@ using AbpGuard.Controllers;
 
 namespace AbpGuard.Tests;
 
-/// <summary>Guard's feature switches: one that's off removes its controllers and actions; all are on by default.</summary>
+/// <summary>Guard's feature switches: one that's off removes its controllers and actions; all are on by default but service clients.</summary>
 public class GuardFeaturesTests
 {
     private static ApplicationModel Model(params Type[] controllers)
@@ -26,10 +26,14 @@ public class GuardFeaturesTests
     }
 
     [Fact]
-    public void Every_feature_is_on_unless_the_host_says_otherwise()
+    public void Every_feature_is_on_unless_the_host_says_otherwise_but_service_clients()
     {
         GuardFeatures features = new();
-        Assert.All(typeof(GuardFeatures).GetProperties().Where(p => p.PropertyType == typeof(bool)), p => Assert.True(features.IsOn(p.Name), p.Name));
+        Assert.All(typeof(GuardFeatures).GetProperties().Where(p => p.PropertyType == typeof(bool) && p.Name != nameof(GuardFeatures.ServiceClients)),
+            p => Assert.True(features.IsOn(p.Name), p.Name));
+
+        // Service clients are off until a site turns them on (0.11.0): other servers taking tokens is a choice.
+        Assert.False(features.IsOn(nameof(GuardFeatures.ServiceClients)));
 
         GuardOptions bound = new();
         new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Guard:Features:SignUp"] = "false" }).Build()

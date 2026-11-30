@@ -70,6 +70,47 @@ public sealed class GuardOptions
 
     /// <summary>Passwords (Guard:Passwords:*): how long one must be, and how long the links that set one work.</summary>
     public GuardPasswordOptions Passwords { get; set; } = new();
+
+    /// <summary>Service clients (Guard:ServiceClients:*), when Guard:Features:ServiceClients is on.</summary>
+    public GuardServiceClientOptions ServiceClients { get; set; } = new();
+}
+
+/// <summary>
+/// Service clients (docs/service-clients.md): how long their tokens live, how many one may take, how long a replaced
+/// secret keeps working, how many an account has, and when wrong secrets lock one.
+/// </summary>
+public sealed class GuardServiceClientOptions
+{
+    /// <summary>The longest overlap a replaced secret may be given.</summary>
+    public static readonly TimeSpan LongestOverlap = TimeSpan.FromDays(7);
+
+    /// <summary>How many minutes a client's access token lives: 5 to 60.</summary>
+    public int TokenMinutes { get; set; } = 10;
+
+    /// <summary>How many tokens a client takes in an hour, counted across every server.</summary>
+    public int TokensPerHour { get; set; } = 60;
+
+    /// <summary>How long a replaced secret keeps working, when the replacing doesn't say: zero to 7 days.</summary>
+    public TimeSpan Overlap { get; set; } = TimeSpan.FromDays(1);
+
+    /// <summary>How long a client's tokens are kept after they expire, before retention prunes them.</summary>
+    public TimeSpan TokenRetention { get; set; } = TimeSpan.FromDays(1);
+
+    /// <summary>How many clients one account may have.</summary>
+    public int PerAccount { get; set; } = 50;
+
+    /// <summary>When wrong secrets lock a client out.</summary>
+    public GuardServiceClientLockout Lockout { get; set; } = new();
+}
+
+/// <summary>A client is locked for <see cref="Minutes"/> after <see cref="Attempts"/> wrong secrets within <see cref="WindowMinutes"/>.</summary>
+public sealed class GuardServiceClientLockout
+{
+    public int Attempts { get; set; } = 10;
+
+    public int WindowMinutes { get; set; } = 15;
+
+    public int Minutes { get; set; } = 15;
 }
 
 /// <summary>

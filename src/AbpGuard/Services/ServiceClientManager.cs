@@ -1,0 +1,270 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using AbpGuard.Acting;
+using AbpGuard.Controllers;
+using AbpGuard.Domain;
+using OpenIddict.Abstractions;
+using Volo.Abp;
+using Volo.Abp.DependencyInjection;
+using Volo.Abp.Domain.Entities;
+using static OpenIddict.Abstractions.OpenIddictConstants;
+
+namespace AbpGuard.Services;
+
+/// <summary>
+/// Service clients (docs/service-clients.md), for the host (<see cref="IServiceClients"/>) and Guard's administration:
+/// Guard's row with the secrets and limits, and an OpenIddict application row the token endpoint knows the client by.
+/// The application is made first and goes first, so a client row never points at nothing for long; if the row can't be
+/// saved, the application made for it is removed again.
+/// </summary>
+[ExposeServices(typeof(IServiceClients), typeof(ServiceClientManager))]
+public class ServiceClientManager(GuardDb guardDb, SecurityLog audit, IGuardEventSink events, PersonalTokens tokens, ActingContext acting,
+    IOpenIddictApplicationManager applications, IOptions<GuardOptions> options, IOptions<GuardNames> names)
+    : IServiceClients, ITransientDependency
+{
+    private const string Base32 = "abcdefghijklmnopqrstuvwxyz234567";
+
+    /// <summary>How many characters of a secret after its prefix a list shows.</summary>
+    private const int ShownCharacters = 8;
+
+    public async Task<NewServiceClientSecret> CreateAsync(ServiceClientInput input, CancellationToken cancellationToken = default)
+    {
+        EnsureOn();
+        string name = CheckName(input.Name);
+        (List<Guid>? resources, List<string>? tools) = await tokens.CheckLimitsAsync(input.Access, input.ResourceIds, input.Tools, cancellationToken);
+        Account account = await HolderAsync(input.AccountId, cancellationToken);
+        await guardDb.RunAsync(db => EnsureRoomAsync(db, account, name, cancellationToken), cancellationToken: cancellationToken);
+
+        string clientId = NewClientId();
+        string secret = NewSecret();
+        object app = await applications.CreateAsync(Descriptor(clientId, name), cancellationToken);
+        Guid applicationId = Guid.Parse((await applications.GetIdAsync(app, cancellationToken))!);
+        try
+        {
+            ServiceClient client = await guardDb.RunAsync(async db =>
+            {
+                // Again inside the write, so two at once can't both take the last place or the same name.
+                await EnsureRoomAsync(db, account, name, cancellationToken);
+                ServiceClient client = new(Guid.NewGuid(), account.Id, name, clientId, applicationId, PersonalTokens.Hash(secret), Shown(secret), input.Access,
+                    resources, tools, acting.SubjectId ?? account.Id, DateTime.UtcNow);
+                db.ServiceClients.Add(client);
+                audit.Add(db, SecurityAuditTypes.ServiceClientCreated, Target(account),
+                    new { client = client.Id, clientId, name, secret = client.SecretPrefix, access = client.Access, resources, tools });
+                await db.SaveChangesAsync(cancellationToken);
+                await GuardEvents.PublishAsync(events, Changed(client, ServiceClientChanges.Created), cancellationToken);
+                return client;
+            }, requiresNew: true, cancellationToken, isTransactional: true);
+            return new NewServiceClientSecret(Info(client), secret);
+        }
+        catch
+        {
+            await applications.DeleteAsync(app, CancellationToken.None);
+            throw;
+        }
+    }
+
+    public Task<IReadOnlyList<ServiceClientInfo>> ListAsync(Guid accountId, CancellationToken cancellationToken = default) =>
+        guardDb.RunAsync<IReadOnlyList<ServiceClientInfo>>(async db =>
+            [.. (await db.ServiceClients.AsNoTracking().Where(c => c.AccountId == accountId).ToListAsync(cancellationToken))
+                .OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase).Select(Info)],
+            cancellationToken: cancellationToken);
+
+    public Task<ServiceClientInfo?> FindAsync(string clientId, CancellationToken cancellationToken = default) =>
+        guardDb.RunAsync(async db =>
+            await db.ServiceClients.AsNoTracking().FirstOrDefaultAsync(c => c.ClientId == clientId, cancellationToken) is { } client ? Info(client) : null,
+            cancellationToken: cancellationToken);
+
+    public async Task<NewServiceClientSecret> NewSecretAsync(Guid clientId, TimeSpan? overlap = null, CancellationToken cancellationToken = default)
+    {
+        EnsureOn();
+        TimeSpan keep = overlap ?? options.Value.ServiceClients.Overlap;
+        if (keep < TimeSpan.Zero || keep > GuardServiceClientOptions.LongestOverlap)
+        {
+            throw new UserFriendlyException("The previous secret keeps working for zero to 7 days.");
+        }
+
+        string secret = NewSecret();
+        ServiceClient client = await ChangeAsync(clientId, (db, client, account) =>
+        {
+            DateTime now = DateTime.UtcNow;
+            bool ended = client.HasPreviousSecret(now);
+            client.ReplaceSecret(PersonalTokens.Hash(secret), Shown(secret), keep, now);
+            audit.Add(db, SecurityAuditTypes.ServiceClientNewSecret, Target(account), new
+            {
+                client = client.Id, clientId = client.ClientId, name = client.Name, secret = client.SecretPrefix,
+                previousEndsAt = client.PreviousSecretEndsAt, earlierEnded = ended,
+            });
+            return ServiceClientChanges.NewSecret;
+        }, cancellationToken);
+        return new NewServiceClientSecret(Info(client), secret);
+    }
+
+    public Task EndPreviousSecretAsync(Guid clientId, CancellationToken cancellationToken = default) =>
+        ChangeAsync(clientId, (db, client, account) =>
+        {
+            if (!client.EndPreviousSecret(DateTime.UtcNow))
+            {
+                return null;
+            }
+
+            audit.Add(db, SecurityAuditTypes.ServiceClientPreviousSecretEnded, Target(account), new { client = client.Id, clientId = client.ClientId, name = client.Name });
+            return "";
+        }, cancellationToken);
+
+    public Task UnlockAsync(Guid clientId, CancellationToken cancellationToken = default) =>
+        ChangeAsync(clientId, (db, client, account) =>
+        {
+            if (!client.Unlock(DateTime.UtcNow))
+            {
+                return null;
+            }
+
+            audit.Add(db, SecurityAuditTypes.ServiceClientUnlocked, Target(account), new { client = client.Id, clientId = client.ClientId, name = client.Name });
+            return "";
+        }, cancellationToken);
+
+    public async Task DeleteAsync(Guid clientId, CancellationToken cancellationToken = default)
+    {
+        Guid applicationId = await guardDb.RunAsync(db => db.ServiceClients.Where(c => c.Id == clientId).Select(c => (Guid?)c.ApplicationId).FirstOrDefaultAsync(cancellationToken),
+            cancellationToken: cancellationToken) ?? throw new EntityNotFoundException(typeof(ServiceClient), clientId);
+
+        // The application first: OpenIddict removes it with its tokens, so they stop at once. Asked again after a failure
+        // between the two, there's no application left and only the row goes.
+        if (await applications.FindByIdAsync(applicationId.ToString(), cancellationToken) is { } app)
+        {
+            await applications.DeleteAsync(app, cancellationToken);
+        }
+
+        await guardDb.RunAsync(async db =>
+        {
+            ServiceClient? client = await db.ServiceClients.FirstOrDefaultAsync(c => c.Id == clientId, cancellationToken);
+            if (client is null)
+            {
+                return;
+            }
+
+            Account account = await db.Accounts.AsNoTracking().FirstAsync(a => a.Id == client.AccountId, cancellationToken);
+            db.ServiceClients.Remove(client);
+            audit.Add(db, SecurityAuditTypes.ServiceClientDeleted, Target(account), new { client = client.Id, clientId = client.ClientId, name = client.Name });
+            await db.SaveChangesAsync(cancellationToken);
+            await GuardEvents.PublishAsync(events, Changed(client, ServiceClientChanges.Deleted), cancellationToken);
+        }, requiresNew: true, cancellationToken, isTransactional: true);
+    }
+
+    /// <summary>
+    /// Changes a client in one unit of work with its audit entry. <paramref name="change"/> returns null when nothing
+    /// changed (nothing is written), an empty string when the change tells no one, or the event's change.
+    /// </summary>
+    private Task<ServiceClient> ChangeAsync(Guid clientId, Func<Data.GuardDbContext, ServiceClient, Account, string?> change, CancellationToken cancellationToken) =>
+        guardDb.RunAsync(async db =>
+        {
+            ServiceClient client = await db.ServiceClients.FirstOrDefaultAsync(c => c.Id == clientId, cancellationToken)
+                ?? throw new EntityNotFoundException(typeof(ServiceClient), clientId);
+            Account account = await db.Accounts.AsNoTracking().FirstAsync(a => a.Id == client.AccountId, cancellationToken);
+            string? changed = change(db, client, account);
+            if (changed is null)
+            {
+                return client;
+            }
+
+            await db.SaveChangesAsync(cancellationToken);
+            if (changed.Length > 0)
+            {
+                await GuardEvents.PublishAsync(events, Changed(client, changed), cancellationToken);
+            }
+
+            return client;
+        }, requiresNew: true, cancellationToken, isTransactional: true);
+
+    /// <summary>Refused while the site hasn't turned service clients on: no secret is given that nothing would take.</summary>
+    private void EnsureOn()
+    {
+        if (!options.Value.Features.ServiceClients)
+        {
+            throw new UserFriendlyException("Service clients are switched off on this site (Guard:Features:ServiceClients).");
+        }
+    }
+
+    /// <summary>An active service account that holds credentials: not an agent's, not merged. Else not found, or refused.</summary>
+    private Task<Account> HolderAsync(Guid accountId, CancellationToken cancellationToken) => guardDb.RunAsync(async db =>
+    {
+        Account account = await db.Accounts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == accountId && a.IsService, cancellationToken)
+            ?? throw new EntityNotFoundException(typeof(Account), accountId);
+        if (account.IsAgent)
+        {
+            throw new UserFriendlyException($"{account.Username} is an agent's account, which holds no credentials.");
+        }
+
+        if (account.Status != AccountStatus.Active || account.MergedIntoId is not null)
+        {
+            throw new UserFriendlyException($"{account.Username} isn't active, so it can't have clients.");
+        }
+
+        return account;
+    }, cancellationToken: cancellationToken);
+
+    /// <summary>A name the account's clients don't use yet (ignoring case), and a place left under the site's limit.</summary>
+    private async Task EnsureRoomAsync(Data.GuardDbContext db, Account account, string name, CancellationToken cancellationToken)
+    {
+        string lower = name.ToLowerInvariant();
+        List<string> taken = await db.ServiceClients.AsNoTracking().Where(c => c.AccountId == account.Id).Select(c => c.Name).ToListAsync(cancellationToken);
+        if (taken.Any(t => t.ToLowerInvariant() == lower))
+        {
+            throw new UserFriendlyException($"{account.Username} already has a client called {name}.", GuardErrorCodes.Conflict);
+        }
+
+        int most = options.Value.ServiceClients.PerAccount;
+        if (taken.Count >= most)
+        {
+            throw new UserFriendlyException($"{account.Username} has {most} clients, as many as this site allows: delete one first.");
+        }
+    }
+
+    private static string CheckName(string? name) =>
+        (name ?? "").Trim() is { Length: >= 1 and <= 100 } trimmed
+            ? trimmed
+            : throw new UserFriendlyException("Name the client: 1–100 characters, so you know later which server holds it.");
+
+    private OpenIddictApplicationDescriptor Descriptor(string clientId, string name) => new()
+    {
+        ClientId = clientId,
+        // OpenIddict wants a secret on a confidential application; this one is random, nobody has it, and it's never checked:
+        // a service client's secrets are Guard's (docs/service-clients.md).
+        ClientSecret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
+        ClientType = ClientTypes.Confidential,
+        DisplayName = name,
+        Permissions =
+        {
+            Permissions.Endpoints.Token,
+            Permissions.GrantTypes.ClientCredentials,
+            Permissions.Prefixes.Scope + options.Value.ApiScope,
+        },
+        Properties = { [names.Value.AppKindProperty] = JsonSerializer.SerializeToElement(OAuthAgents.ServiceClient) },
+    };
+
+    /// <summary>The prefix and 20 random base32 characters (100 bits).</summary>
+    private string NewClientId()
+    {
+        byte[] random = RandomNumberGenerator.GetBytes(20);
+        return names.Value.ServiceClientIdPrefix + new string([.. random.Select(b => Base32[b & 31])]);
+    }
+
+    /// <summary>The prefix and 43 base64url characters: 256 random bits.</summary>
+    private string NewSecret() =>
+        names.Value.ServiceClientSecretPrefix + Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    private string Shown(string secret) => secret[..(names.Value.ServiceClientSecretPrefix.Length + ShownCharacters)];
+
+    private static AuditTarget Target(Account account) => new("Account", account.Id, account.Username);
+
+    private static ServiceClientChangedEto Changed(ServiceClient client, string change) => new(client.Id, client.AccountId, client.ClientId, client.Name, change);
+
+    internal static ServiceClientInfo Info(ServiceClient c)
+    {
+        DateTime now = DateTime.UtcNow;
+        return new(c.Id, c.AccountId, c.Name, c.ClientId, c.SecretPrefix, c.Access, c.ResourceIds, c.Tools, c.CreatedAt, c.SecretMadeAt,
+            c.HasPreviousSecret(now) ? c.PreviousSecretEndsAt : null, c.LastUsedAt, c.LastUsedFrom, c.IsLocked(now) ? c.LockedUntil : null);
+    }
+}

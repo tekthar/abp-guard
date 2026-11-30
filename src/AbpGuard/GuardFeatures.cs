@@ -5,7 +5,7 @@ namespace AbpGuard;
 
 /// <summary>
 /// What a host uses of Guard, from Guard:Features: each switch that's off removes that feature's endpoints, so
-/// a host that doesn't sync directories or take sign-ups answers 404 there. All on by default.
+/// a host that doesn't sync directories or take sign-ups answers 404 there. All on by default but service clients.
 /// Accounts, groups, roles, sessions and the security log are always there.
 /// </summary>
 public sealed class GuardFeatures
@@ -18,6 +18,12 @@ public sealed class GuardFeatures
 
     /// <summary>Apps that sign people in (OAuth with consent), and the apps people allowed.</summary>
     public bool OAuthApps { get; set; } = true;
+
+    /// <summary>
+    /// Service clients (0.11.0): other servers taking tokens as a service account with OAuth's client credentials. Off
+    /// by default: a site turns it on when something it links to needs it.
+    /// </summary>
+    public bool ServiceClients { get; set; }
 
     /// <summary>Apps registering themselves (RFC 7591); a site setting may still turn it off.</summary>
     public bool ClientRegistration { get; set; } = true;

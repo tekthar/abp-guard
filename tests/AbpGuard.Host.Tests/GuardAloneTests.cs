@@ -36,6 +36,8 @@ public sealed partial class GuardAloneTests : IAsyncLifetime
         Environment.SetEnvironmentVariable("Guard__Seed__AdminPassword", AdminPassword);
         Environment.SetEnvironmentVariable("Guard__Messenger__PickupFolder", _mail);
         Environment.SetEnvironmentVariable("Guard__Features__Handoff", "true");
+        // Off by default (0.11.0): on here, so the host's service clients are tested as a site that uses them.
+        Environment.SetEnvironmentVariable("Guard__Features__ServiceClients", "true");
         // What came before 0.7.0's levels: every step-up at the password level (PasskeyTests and StrongStepUpTests run with the default).
         Environment.SetEnvironmentVariable("Guard__StepUp__Strong", "none");
         _factory = new WebApplicationFactory<Program>();
@@ -50,6 +52,7 @@ public sealed partial class GuardAloneTests : IAsyncLifetime
         }
 
         Environment.SetEnvironmentVariable("Guard__StepUp__Strong", null);
+        Environment.SetEnvironmentVariable("Guard__Features__ServiceClients", null);
 
         NpgsqlConnection.ClearAllPools();
         await using NpgsqlConnection connection = new($"{Server};Database=postgres");

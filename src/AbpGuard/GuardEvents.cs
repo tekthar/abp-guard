@@ -15,6 +15,7 @@ public static class GuardEvents
         GroupCreatedEto x => publisher.PublishAsync(x, cancellationToken),
         MembershipChangedEto x => publisher.PublishAsync(x, cancellationToken),
         DirectorySyncCompletedEto x => publisher.PublishAsync(x, cancellationToken),
+        ServiceClientChangedEto x => publisher.PublishAsync(x, cancellationToken),
         _ => Task.CompletedTask,
     };
 }

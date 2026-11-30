@@ -54,6 +54,12 @@ public sealed class GuardNames
     /// <summary>How a new OAuth app's client secret starts (only made with it: a secret is checked whole).</summary>
     public string AppSecretPrefix { get; set; } = "guard_cs_";
 
+    /// <summary>How a new service client's client id starts (only made with it: a client is found by its whole id).</summary>
+    public string ServiceClientIdPrefix { get; set; } = "svc_";
+
+    /// <summary>How a new service client's secret starts (only made with it: a secret is checked whole).</summary>
+    public string ServiceClientSecretPrefix { get; set; } = "gss_";
+
     /// <summary>The property an OAuth app keeps its kind in (made by an admin, or registered by an agent).</summary>
     public string AppKindProperty { get; set; } = "guard_kind";
 

@@ -51,40 +51,7 @@ public class PersonalTokens(GuardDb guardDb, SecurityLog audit, IEnumerable<IGra
             throw new UserFriendlyException("Name the token: 1–100 characters, so you know later what uses it.");
         }
 
-        if (input.Access is not (TokenAccess.Read or TokenAccess.Write))
-        {
-            throw new UserFriendlyException("A token reads, or reads and writes: access is read or write.");
-        }
-
-        List<Guid>? projects = input.ProjectIds is { Count: > 0 } ids ? ids.Distinct().ToList() : null;
-        if (projects is not null)
-        {
-            Dictionary<string, GrantScopeLabel> known = await DescribeAsync(projects, cancellationToken);
-            List<Guid> missing = projects.Where(p => !known.ContainsKey(ScopeKey(p))).ToList();
-            if (missing.Count > 0)
-            {
-                throw new UserFriendlyException($"There's no project with id {missing[0]}.");
-            }
-        }
-
-        List<string>? limitedTo = input.Tools is { Count: > 0 } named ? named.Distinct(StringComparer.Ordinal).ToList() : null;
-        if (limitedTo is not null)
-        {
-            Dictionary<string, GuardTool> catalog = (await restrictions.ToolsAsync(cancellationToken)).ToDictionary(t => t.Name, StringComparer.Ordinal);
-            foreach (string tool in limitedTo)
-            {
-                if (!catalog.TryGetValue(tool, out GuardTool? info))
-                {
-                    throw new UserFriendlyException($"There's no tool {tool}.");
-                }
-
-                if (input.Access == TokenAccess.Read && !info.ReadOnly)
-                {
-                    throw new UserFriendlyException($"{tool} changes things, and this token may only read.");
-                }
-            }
-        }
-
+        (List<Guid>? projects, List<string>? limitedTo) = await CheckLimitsAsync(input.Access, input.ProjectIds, input.Tools, cancellationToken);
         byte[] random = RandomNumberGenerator.GetBytes(32);
         string prefix = names.Value.PersonalTokenPrefix;
         string secret = prefix + Base64UrlEncoder(random);
@@ -114,6 +81,51 @@ public class PersonalTokens(GuardDb guardDb, SecurityLog audit, IEnumerable<IGra
         }, requiresNew: true, cancellationToken);
 
         return new NewPersonalTokenDto((await ToDtosAsync([token], new Dictionary<Guid, string> { [account.Id] = account.Username }, cancellationToken))[0], secret);
+    }
+
+    /// <summary>
+    /// A token's limits, checked as the host knows them, the same for a service client's: read or write; the projects
+    /// (resources) it's limited to, each one the host describes (none for all); the tools, each in the catalog and, for
+    /// read access, one that only reads (none for all). Returns them without repeats, null where there are none.
+    /// </summary>
+    internal async Task<(List<Guid>? Resources, List<string>? Tools)> CheckLimitsAsync(string? access, IEnumerable<Guid>? resourceIds, IEnumerable<string>? tools,
+        CancellationToken cancellationToken)
+    {
+        if (access is not (TokenAccess.Read or TokenAccess.Write))
+        {
+            throw new UserFriendlyException("A token reads, or reads and writes: access is read or write.");
+        }
+
+        List<Guid>? projects = resourceIds?.Distinct().ToList() is { Count: > 0 } ids ? ids : null;
+        if (projects is not null)
+        {
+            Dictionary<string, GrantScopeLabel> known = await DescribeAsync(projects, cancellationToken);
+            List<Guid> missing = projects.Where(p => !known.ContainsKey(ScopeKey(p))).ToList();
+            if (missing.Count > 0)
+            {
+                throw new UserFriendlyException($"There's no project with id {missing[0]}.");
+            }
+        }
+
+        List<string>? limitedTo = tools?.Distinct(StringComparer.Ordinal).ToList() is { Count: > 0 } named ? named : null;
+        if (limitedTo is not null)
+        {
+            Dictionary<string, GuardTool> catalog = (await restrictions.ToolsAsync(cancellationToken)).ToDictionary(t => t.Name, StringComparer.Ordinal);
+            foreach (string tool in limitedTo)
+            {
+                if (!catalog.TryGetValue(tool, out GuardTool? info))
+                {
+                    throw new UserFriendlyException($"There's no tool {tool}.");
+                }
+
+                if (access == TokenAccess.Read && !info.ReadOnly)
+                {
+                    throw new UserFriendlyException($"{tool} changes things, and this token may only read.");
+                }
+            }
+        }
+
+        return (projects, limitedTo);
     }
 
     /// <summary>

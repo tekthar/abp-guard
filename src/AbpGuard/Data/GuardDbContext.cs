@@ -24,6 +24,7 @@ public class GuardDbContext(DbContextOptions<GuardDbContext> options) : AbpDbCon
     public DbSet<SecurityEvent> SecurityEvents => Set<SecurityEvent>();
     public DbSet<SecuritySettings> SecuritySettings => Set<SecuritySettings>();
     public DbSet<PersonalAccessToken> PersonalAccessTokens => Set<PersonalAccessToken>();
+    public DbSet<ServiceClient> ServiceClients => Set<ServiceClient>();
     public DbSet<WebSession> WebSessions => Set<WebSession>();
     public DbSet<SessionHandoff> SessionHandoffs => Set<SessionHandoff>();
     public DbSet<Role> Roles => Set<Role>();
@@ -293,6 +294,21 @@ public class GuardDbContext(DbContextOptions<GuardDbContext> options) : AbpDbCon
             b.Property(x => x.LastUsedIp).HasMaxLength(64);
             b.Property(x => x.ResourceIds).HasColumnName("ProjectIds"); // Guard's word, the column as it always was
             b.HasIndex(x => x.SecretHash).IsUnique();
+            b.HasIndex(x => x.AccountId);
+        });
+
+        builder.Entity<ServiceClient>(b =>
+        {
+            b.ToTable("service_clients");
+            b.Property(x => x.Name).HasMaxLength(100).IsRequired();
+            b.Property(x => x.ClientId).HasMaxLength(64).IsRequired();
+            b.Property(x => x.SecretHash).HasMaxLength(64).IsRequired();
+            b.Property(x => x.SecretPrefix).HasMaxLength(32).IsRequired();
+            b.Property(x => x.PreviousSecretHash).HasMaxLength(64);
+            b.Property(x => x.Access).HasMaxLength(16).IsRequired();
+            b.Property(x => x.LastUsedFrom).HasMaxLength(64);
+            b.HasIndex(x => x.ClientId).IsUnique();
+            b.HasIndex(x => x.ApplicationId).IsUnique();
             b.HasIndex(x => x.AccountId);
         });
 

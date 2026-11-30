@@ -1,0 +1,85 @@
+namespace AbpGuard;
+
+/// <summary>
+/// A service client to make for a service account (not an agent's): its name, unique within the account ignoring case
+/// (1 to 100 characters), and the same limits a personal token takes: read or write ("read", "write"), the resources
+/// it's limited to (the host's projects, say; none for all) and the tools (none for all). Members are added by name, so
+/// hosts keep building it as fields are added.
+/// </summary>
+public sealed record ServiceClientInput(Guid AccountId, string Name)
+{
+    public string Access { get; init; } = "read";
+
+    public IReadOnlyList<Guid>? ResourceIds { get; init; }
+
+    public IReadOnlyList<string>? Tools { get; init; }
+}
+
+/// <summary>
+/// A service client as a list shows it: never its secret. <see cref="Id"/> is Guard's; <see cref="ClientId"/>
+/// (<c>svc_…</c>) is what the server holding it sends to the token endpoint. <see cref="PreviousSecretEndsAt"/> is
+/// set while the secret before the current one still works.
+/// </summary>
+public sealed record ServiceClientInfo(
+    Guid Id, Guid AccountId, string Name, string ClientId, string SecretPrefix, string Access,
+    IReadOnlyList<Guid>? ResourceIds, IReadOnlyList<string>? Tools,
+    DateTime CreatedAt, DateTime SecretMadeAt, DateTime? PreviousSecretEndsAt,
+    DateTime? LastUsedAt, string? LastUsedFrom, DateTime? LockedUntil);
+
+/// <summary>A client just made, or its secret just replaced: the only time the secret (<c>gss_…</c>) is given.</summary>
+public sealed record NewServiceClientSecret(ServiceClientInfo Client, string Secret);
+
+/// <summary>
+/// Service clients (0.11.0): another server takes short access tokens as a service account, with OAuth's client
+/// credentials, for as long as the link lasts. Each call is audited as whoever the host acts for; the host decides who
+/// may ask and which step-up it takes. Off unless the site turns on <c>Guard:Features:ServiceClients</c>: then making a
+/// client or a secret is refused, while listing, ending a secret, unlocking and deleting still work.
+/// </summary>
+public interface IServiceClients
+{
+    /// <summary>
+    /// Makes a client for an active service account, with its first secret. Refused like a personal token: a bad name,
+    /// access, resource or tool; and a name the account's clients already use, or more than the site allows an account
+    /// (50 by default).
+    /// </summary>
+    Task<NewServiceClientSecret> CreateAsync(ServiceClientInput input, CancellationToken cancellationToken = default);
+
+    /// <summary>The service account's clients, by name.</summary>
+    Task<IReadOnlyList<ServiceClientInfo>> ListAsync(Guid accountId, CancellationToken cancellationToken = default);
+
+    /// <summary>The client with this client ID (<c>svc_…</c>), or null.</summary>
+    Task<ServiceClientInfo?> FindAsync(string clientId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// A new secret, given once. The current one keeps working for <paramref name="overlap"/> (a day by default, at most 7;
+    /// zero ends it at once, as when it leaked), and a previous one still in its overlap ends now. Tokens already given
+    /// live out their minutes.
+    /// </summary>
+    Task<NewServiceClientSecret> NewSecretAsync(Guid clientId, TimeSpan? overlap = null, CancellationToken cancellationToken = default);
+
+    /// <summary>Ends the previous secret now, for a holder that has switched over. Nothing happens when there's none.</summary>
+    Task EndPreviousSecretAsync(Guid clientId, CancellationToken cancellationToken = default);
+
+    /// <summary>Unlocks a client locked out by wrong secrets. Nothing happens when it isn't locked.</summary>
+    Task UnlockAsync(Guid clientId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Deletes the client: its tokens stop working at once, and its secrets and application go. The security log keeps its
+    /// history, and its client ID is never given out again.
+    /// </summary>
+    Task DeleteAsync(Guid clientId, CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// A service client made, given a new secret, or deleted (<see cref="ServiceClientChanges"/>), so a host keeps its own
+/// records in step: a site linked through a client follows the client's deletion, say.
+/// </summary>
+public sealed record ServiceClientChangedEto(Guid Id, Guid AccountId, string ClientId, string Name, string Change) : GuardEvent;
+
+/// <summary>What <see cref="ServiceClientChangedEto"/> says happened.</summary>
+public static class ServiceClientChanges
+{
+    public const string Created = "created";
+    public const string NewSecret = "new-secret";
+    public const string Deleted = "deleted";
+}
