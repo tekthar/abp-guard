@@ -134,17 +134,108 @@ public sealed partial class SecurityTests
         Assert.Contains("grant.removed", await EventTypesAsync("grant."));
     }
 
+    [Fact]
+    public async Task A_scopes_editors_find_active_people_and_groups_to_add_and_no_one_else_may_search()
+    {
+        TestSubjects.EnsureRegistered();
+        Session admin = await SignInAsync("admin", AdminPassword);
+        string rule = """{"action":"read","subject":"Page","conditions":{"placeId":"${grant.placeId}"}}""";
+        await CreateRoleAsync(admin, "unit-manager", rule);
+        await CreateRoleAsync(admin, "unit-member", rule);
+        await CreateRoleAsync(admin, "unit-viewer", rule);
+        Guid manager = await CreateAccountAsync(admin, "cand-boss", "cand-boss@example.test");
+        Guid amy = await CreateAccountAsync(admin, "cand-amy", "Cand-Amy@Example.test");
+        Guid bob = await CreateAccountAsync(admin, "cand-bob", "cand-bob@example.test");
+        Guid gone = await CreateAccountAsync(admin, "cand-gone", "cand-gone@example.test");
+        Guid hidden = await CreateAccountAsync(admin, "cand-hidden", "cand-hidden@example.test");
+        await CreateAccountAsync(admin, "cand-stranger", "cand-stranger@example.test");
+        (HttpStatusCode code, string body) = await admin.SendAsync(HttpMethod.Post, $"/api/guard/accounts/{gone}/deactivate");
+        Assert.True(code == HttpStatusCode.OK || code == HttpStatusCode.NoContent, body);
+        (code, body) = await admin.SendAsync(HttpMethod.Post, "/api/guard/groups", new { name = "cand-team", description = (string?)null, directoryId = (Guid?)null });
+        Assert.True(code == HttpStatusCode.OK, body);
+        Guid team = JsonDocument.Parse(body).RootElement.GetProperty("id").GetGuid();
+        Guid place = Guid.NewGuid(), other = Guid.NewGuid();
+        Units.Place = place;
+        Units.Other = other;
+        Units.Manager = manager;
+        string key = Uri.EscapeDataString($"unit:{place}"), otherKey = Uri.EscapeDataString($"unit:{other}");
+        await using WebApplicationFactory<Program> host = _factory!.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddTransient<IScopeMembership, Units>()));
+        Guid robot, agent;
+        using (IServiceScope scope = host.Services.CreateScope())
+        {
+            IServiceAccounts accounts = scope.ServiceProvider.GetRequiredService<IServiceAccounts>();
+            robot = (await accounts.CreateAsync(new ServiceAccountInput("cand-robot") { DisplayName = "Cand Robot" })).Id;
+            agent = (await accounts.CreateAsync(new ServiceAccountInput("cand-agent") { DisplayName = "Cand Agent", Agent = true })).Id;
+        }
+
+        async Task<(List<JsonElement> Accounts, List<JsonElement> Groups)> FindAsync(Session who, string scopeKey, string search, string? type = null)
+        {
+            string url = $"/api/guard/scopes/{scopeKey}/members/candidates?search={Uri.EscapeDataString(search)}" + (type is null ? "" : $"&type={type}");
+            (HttpStatusCode c, string b) = await who.SendAsync(HttpMethod.Get, url);
+            Assert.True(c == HttpStatusCode.OK, $"{c} {b}");
+            JsonElement root = JsonDocument.Parse(b).RootElement;
+            return ([.. root.GetProperty("accounts").EnumerateArray()], [.. root.GetProperty("groups").EnumerateArray()]);
+        }
+
+        static List<Guid> Ids(List<JsonElement> rows) => [.. rows.Select(r => r.GetProperty("id").GetGuid())];
+
+        // A site admin finds the active people and agents, not the deactivated account or a plain service account; and
+        // the group. The host's filter keeps "hidden" out. No address is said.
+        Session a = await SignInOnAsync(host, "admin", AdminPassword);
+        (List<JsonElement> people, List<JsonElement> groups) = await FindAsync(a, key, "cand");
+        Assert.Contains(amy, Ids(people));
+        Assert.Contains(bob, Ids(people));
+        Assert.Contains(agent, Ids(people));
+        Assert.DoesNotContain(gone, Ids(people));
+        Assert.DoesNotContain(robot, Ids(people));
+        Assert.DoesNotContain(hidden, Ids(people));
+        Assert.True(people.Single(p => p.GetProperty("id").GetGuid() == agent).GetProperty("isAgent").GetBoolean());
+        Assert.All(people, p => Assert.False(p.TryGetProperty("email", out _)));
+        Assert.Contains(team, Ids(groups));
+
+        // An exact username first; an address only as the whole of it, in any case; one character finds nothing.
+        Assert.Equal(bob, Ids((await FindAsync(a, key, "cand-bob")).Accounts)[0]);
+        Assert.Equal([amy], Ids((await FindAsync(a, key, "cand-amy@example.TEST")).Accounts));
+        Assert.Empty((await FindAsync(a, key, "@example.test")).Accounts);
+        Assert.Empty((await FindAsync(a, key, "c")).Accounts);
+        Assert.Empty((await FindAsync(a, key, "cand", "Account")).Groups);
+        Assert.Empty((await FindAsync(a, key, "cand", "Group")).Accounts);
+        Assert.Equal(HttpStatusCode.BadRequest, (await a.SendAsync(HttpMethod.Get, $"/api/guard/scopes/{key}/members/candidates?search=cand&type=Anonymous")).Code);
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await a.SendAsync(HttpMethod.Get, $"/api/guard/scopes/{Uri.EscapeDataString("unit:nowhere")}/members/candidates?search=cand")).Code);
+
+        // The manager may search the place they manage, not another place, and a stranger nowhere.
+        Session m = await SignInOnAsync(host, "cand-boss", Password);
+        Assert.Contains(amy, Ids((await FindAsync(m, key, "cand")).Accounts));
+        Assert.Equal(HttpStatusCode.Forbidden, (await m.SendAsync(HttpMethod.Get, $"/api/guard/scopes/{otherKey}/members/candidates?search=cand")).Code);
+        Session s = await SignInOnAsync(host, "cand-stranger", Password);
+        Assert.Equal(HttpStatusCode.Forbidden, (await s.SendAsync(HttpMethod.Get, $"/api/guard/scopes/{key}/members/candidates?search=cand")).Code);
+
+        // A caller's searches are counted: past 60 a minute, 429.
+        HttpStatusCode last = HttpStatusCode.OK;
+        for (int i = 0; i < 62 && last == HttpStatusCode.OK; i++)
+        {
+            last = (await m.SendAsync(HttpMethod.Get, $"/api/guard/scopes/{key}/members/candidates?search=cand")).Code;
+        }
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, last);
+    }
+
     /// <summary>A host's units: a manager gives members and viewers; a contractor's company is the host's detail.</summary>
     private sealed class Units(ActingContext acting) : IScopeMembership
     {
         public static Guid Place { get; set; }
+
+        /// <summary>Another unit, which the manager doesn't manage.</summary>
+        public static Guid Other { get; set; }
+
         public static Guid Manager { get; set; }
         public static ConcurrentQueue<ScopeMemberChange> Applied { get; } = new();
         private static readonly ConcurrentDictionary<Guid, JsonObject> Details = new();
 
         public Task<ScopeMembershipInfo?> FindAsync(string scopeKey, CancellationToken cancellationToken = default) =>
-            Task.FromResult(scopeKey == $"unit:{Place}"
-                ? new ScopeMembershipInfo(new JsonObject { ["placeId"] = Place.ToString() }, "Ops",
+            Task.FromResult(scopeKey == $"unit:{Place}" || scopeKey == $"unit:{Other}"
+                ? new ScopeMembershipInfo(new JsonObject { ["placeId"] = scopeKey[5..] }, "Ops",
                 [
                     new ScopeRoleOption("unit-manager", new HashSet<PrincipalType> { PrincipalType.Account }) { Name = "Manager" },
                     new ScopeRoleOption("unit-member", new HashSet<PrincipalType> { PrincipalType.Account, PrincipalType.Group }),
@@ -153,7 +244,7 @@ public sealed partial class SecurityTests
                 : null);
 
         public Task<ScopeMemberAccess> AccessAsync(string scopeKey, CancellationToken cancellationToken = default) =>
-            Task.FromResult(acting.SubjectId == Manager
+            Task.FromResult(acting.SubjectId == Manager && scopeKey == $"unit:{Place}"
                 ? new ScopeMemberAccess(true, true, new HashSet<string> { "unit-member", "unit-viewer" })
                 : ScopeMemberAccess.None);
 
@@ -175,6 +266,11 @@ public sealed partial class SecurityTests
             Applied.Enqueue(change);
             return Task.CompletedTask;
         }
+
+        /// <summary>The host keeps some people out of reach: anyone named "hidden".</summary>
+        public Task<IReadOnlyList<ScopeMemberPrincipal>> FilterCandidatesAsync(string scopeKey, IReadOnlyList<ScopeMemberPrincipal> found,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<ScopeMemberPrincipal>>([.. found.Where(p => !p.Name.Contains("hidden", StringComparison.OrdinalIgnoreCase))]);
 
         public Task<IReadOnlyDictionary<Guid, JsonObject>> DetailsAsync(string scopeKey, IReadOnlyList<GrantInfo> members, CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyDictionary<Guid, JsonObject>>(members.Where(g => Details.ContainsKey(g.Id)).ToDictionary(g => g.Id, g => Details[g.Id]));

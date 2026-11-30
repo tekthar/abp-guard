@@ -5048,6 +5048,59 @@
         }
       }
     },
+    "/api/guard/scopes/{scopeKey}/members/candidates": {
+      "get": {
+        "tags": [
+          "ScopeMembers"
+        ],
+        "parameters": [
+          {
+            "name": "scopeKey",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScopeCandidatesDto"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScopeCandidatesDto"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScopeCandidatesDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/guard/second-factor/send": {
       "post": {
         "tags": [
@@ -11252,6 +11305,67 @@
             "type": "object",
             "additionalProperties": {
               "type": "string"
+            }
+          }
+        }
+      },
+      "ScopeCandidateAccountDto": {
+        "required": [
+          "id",
+          "username",
+          "displayName",
+          "isAgent"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "username": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "isAgent": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ScopeCandidateGroupDto": {
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "ScopeCandidatesDto": {
+        "required": [
+          "accounts",
+          "groups"
+        ],
+        "type": "object",
+        "properties": {
+          "accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScopeCandidateAccountDto"
+            }
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScopeCandidateGroupDto"
             }
           }
         }

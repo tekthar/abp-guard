@@ -8,6 +8,14 @@ change the API.
 
 ### Added
 
+- **People to add to a scope** (`GET api/guard/scopes/{scopeKey}/members/candidates?search=&type=`): for whoever may change
+  the scope's members (the host's `AccessAsync` with `Edit`, or a site admin), so a project's or a unit's managers who
+  aren't site admins can pick people and groups. Active accounts (not deactivated or locked by an admin, not merged or
+  erased, no service accounts but agents; a sign-in lockout hides no one)
+  by username, names or the whole email address, never an address in return; groups by name; from two characters as a
+  person counts them; 20 of each, exact matches first; only the kinds some role the caller may give is offered to.
+  `IScopeMembership.FilterCandidatesAsync` lets the host narrow them (all by default). 60 searches a minute for each
+  caller, then 429.
 - **`IPersonalDataHolds`** (AbpGuard.Contracts): the accounts and addresses under a legal hold in force (not released,
   its end still to come). A module's or plugin's retention sweeper asks it and leaves what's theirs; Guard's own do.
 

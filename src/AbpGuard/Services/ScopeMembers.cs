@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using AbpGuard.Domain;
@@ -16,14 +17,29 @@ public sealed record ScopeMembersView(
     IReadOnlyDictionary<Guid, JsonObject> Details,
     IReadOnlyDictionary<string, Role> Roles);
 
+/// <summary>An account or a group a scope's editor may add (0.11.0): an account's username, and whether it's an agent.</summary>
+public sealed record ScopeCandidate(PrincipalType Type, Guid Id, string Name, string? Username = null, bool IsAgent = false);
+
 /// <summary>
 /// A scope's members (0.10.0): its grants, read and changed through the host's <see cref="IScopeMembership"/>. Every
 /// write checks the host's access and the roles the caller may give, asks the host to refuse first, then writes the grant
 /// and calls the host's <see cref="IScopeMembership.AppliedAsync"/> in one transactional unit of work, so a throw there
 /// undoes the grant. Site admins may always read, change and give every role offered.
 /// </summary>
-public class ScopeMembers(IEnumerable<IScopeMembership> hosts, RoleCatalog roles, AnonymousGrants anonymous, GuardDb guardDb) : ITransientDependency
+public class ScopeMembers(IEnumerable<IScopeMembership> hosts, RoleCatalog roles, AnonymousGrants anonymous, GuardDb guardDb, IGuardRateLimits limits)
+    : ITransientDependency
 {
+    /// <summary>How many of each kind a search answers.</summary>
+    public const int CandidatesMax = 20;
+
+    /// <summary>The fewest characters a search takes, as a person counts them (text elements: two Arabic letters will do).</summary>
+    public const int CandidatesMinLength = 2;
+
+    /// <summary>Searches a caller may make in <see cref="CandidatesWindow"/>, counted across servers.</summary>
+    public const int CandidatesPerWindow = 60;
+
+    public static readonly TimeSpan CandidatesWindow = TimeSpan.FromMinutes(1);
+
     /// <summary>The scope's members, for one who may read them.</summary>
     public async Task<ScopeMembersView> ReadAsync(string scopeKey, bool siteAdmin, CancellationToken ct)
     {
@@ -143,6 +159,71 @@ public class ScopeMembers(IEnumerable<IScopeMembership> hosts, RoleCatalog roles
             await roles.RevokeAsync(before.Id, scopeKey, ct);
             await host.AppliedAsync(scopeKey, change, ct);
         }, ct);
+    }
+
+    /// <summary>
+    /// People and groups the caller may add here (0.11.0), for one who may change the members: accounts that are active,
+    /// not merged or erased, and not service accounts other than agents, by username, names, or the whole email address
+    /// (an admin's lock leaves an account out; a sign-in lockout after wrong passwords doesn't);
+    /// groups by name; only the kinds some role the caller may give is offered to; narrowed by the host's
+    /// <see cref="IScopeMembership.FilterCandidatesAsync"/>. 60 searches a minute for each caller.
+    /// </summary>
+    public async Task<IReadOnlyList<ScopeCandidate>> CandidatesAsync(string scopeKey, string? search, PrincipalType? type, Guid caller, bool siteAdmin,
+        CancellationToken ct)
+    {
+        (IScopeMembership host, ScopeMembershipInfo info) = await FindAsync(scopeKey, ct);
+        ScopeMemberAccess access = await EditAsync(host, scopeKey, siteAdmin, ct);
+        string text = (search ?? "").Trim();
+        if (new StringInfo(text).LengthInTextElements < CandidatesMinLength)
+        {
+            // Too short to look: answered without spending one of the caller's searches.
+            return [];
+        }
+
+        if (!await limits.TryTakeAsync($"scope-candidates:{caller}", CandidatesPerWindow, CandidatesWindow, ct))
+        {
+            throw new UserFriendlyException("Too many searches. Wait a minute and try again.", GuardErrorCodes.TooManyRequests);
+        }
+
+        bool Wanted(PrincipalType kind) =>
+            (type is null || type == kind) && info.Roles.Any(r => r.Subjects.Contains(kind) && MayGive(access, r.Key));
+        string normalized = GuardConstants.Normalize(text), like = SqlLike.Containing(normalized), address = text.ToLowerInvariant();
+        // More than are shown, so the host's filter leaves enough.
+        const int fetched = CandidatesMax * 3;
+
+        List<ScopeCandidate> found = await guardDb.RunAsync(async db =>
+        {
+            List<ScopeCandidate> all = [];
+            if (Wanted(PrincipalType.Account))
+            {
+                all.AddRange(await db.Accounts.AsNoTracking()
+                    .Where(a => a.Status == AccountStatus.Active && a.MergedIntoId == null && a.ErasedAt == null && (!a.IsService || a.IsAgent)
+                        && a.Id != GuardConstants.AnonymousId)
+                    .Where(a => a.NormalizedUsername.Contains(normalized) || EF.Functions.ILike(a.DisplayName, like)
+                        || (a.OtherNames != null && EF.Functions.ILike(a.OtherNames, like)) || (a.Email != null && a.Email.ToLower() == address))
+                    .OrderBy(a => a.NormalizedUsername == normalized ? 0 : 1).ThenBy(a => a.DisplayName).ThenBy(a => a.Id)
+                    .Take(fetched)
+                    .Select(a => new ScopeCandidate(PrincipalType.Account, a.Id, a.DisplayName, a.Username, a.IsAgent))
+                    .ToListAsync(ct));
+            }
+
+            if (Wanted(PrincipalType.Group))
+            {
+                all.AddRange(await db.Groups.AsNoTracking()
+                    .Where(g => g.NormalizedName.Contains(normalized))
+                    .OrderBy(g => g.NormalizedName == normalized ? 0 : 1).ThenBy(g => g.Name).ThenBy(g => g.Id)
+                    .Take(fetched)
+                    .Select(g => new ScopeCandidate(PrincipalType.Group, g.Id, g.Name, null, false))
+                    .ToListAsync(ct));
+            }
+
+            return all;
+        }, cancellationToken: ct);
+
+        IReadOnlyList<ScopeMemberPrincipal> kept = await host.FilterCandidatesAsync(scopeKey,
+            found.Select(c => new ScopeMemberPrincipal(c.Type, c.Id, c.Name, c.IsAgent, c.IsAgent)).ToList(), ct);
+        HashSet<(PrincipalType, Guid)> keep = [.. kept.Select(p => (p.Type, p.Id))];
+        return found.Where(c => keep.Contains((c.Type, c.Id))).GroupBy(c => c.Type).SelectMany(g => g.Take(CandidatesMax)).ToList();
     }
 
     /// <summary>Whether the caller may give a role: a site admin any the scope offers, anyone else those the host's access lists.</summary>

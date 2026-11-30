@@ -158,8 +158,10 @@ team's people, kept as grants on its scope key. The host finds the scope (what i
 offers and to whom), says who may read and change its members and which roles each may give, and may refuse a change
 before anything is written. Its `AppliedAsync` runs inside each write's unit of work, after the grant, so the host's own
 rows beside the grants (a contractor's company) are written with it or not at all; write them through ABP so they join
-it. A role given to anonymous visitors there also needs the place in `IGrantScopeCatalog`'s anonymous places. The design
-and its reviews are in `docs/scope-members.md`.
+it. A role given to anonymous visitors there also needs the place in `IGrantScopeCatalog`'s anonymous places. Whoever
+may change a scope's members finds people and groups to add at `members/candidates` (0.11.0): active accounts by their
+names or their whole address, never an address in return, 60 searches a minute each; the host may narrow them with
+`FilterCandidatesAsync`. The design and its reviews are in `docs/scope-members.md`.
 
 `AddGuardKeyRing(certificate)` keeps the Data Protection key ring in Guard's database encrypted by a certificate. Every
 server needs the same certificate with its private key.

@@ -32,6 +32,14 @@ public interface IScopeMembership
     /// <summary>The host's details for members' rows, by grant id (a contractor's company); none by default.</summary>
     Task<IReadOnlyDictionary<Guid, JsonObject>> DetailsAsync(string scopeKey, IReadOnlyList<GrantInfo> members, CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyDictionary<Guid, JsonObject>>(new Dictionary<Guid, JsonObject>());
+
+    /// <summary>
+    /// The people and groups a scope's editor found to add (0.11.0, <c>members/candidates</c>), narrowed by the host: a
+    /// unit's manager sees only the company's people, say. AbpGuard has already left out accounts that aren't active,
+    /// merged or erased accounts, and service accounts other than agents. All of them by default.
+    /// </summary>
+    Task<IReadOnlyList<ScopeMemberPrincipal>> FilterCandidatesAsync(string scopeKey, IReadOnlyList<ScopeMemberPrincipal> found, CancellationToken cancellationToken = default) =>
+        Task.FromResult(found);
 }
 
 /// <summary>

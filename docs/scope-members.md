@@ -143,5 +143,40 @@ Both hosts agreed to each; their notes are after it.
 
 ## Not in this release
 
-Paging and search; a member's history; members through groups ("everyone who can see this"), which is Guard's
+Paging and searching the members list; a member's history; members through groups ("everyone who can see this"), which is Guard's
 "Effective access", not this list.
+
+## People to add (0.11.0)
+
+The guard area's add dialog picks people and groups. AbpGuard's own lists (`/accounts`, `/groups`) need the caller to
+read accounts, and site admin for groups, so a project's admin who isn't a site admin couldn't search them. A scope's
+editors get their own search, as narrow as adding someone needs.
+
+`GET api/guard/scopes/{scopeKey}/members/candidates?search=&type=` → `{ accounts: [{ id, username, displayName,
+isAgent }], groups: [{ id, name }] }`
+
+- **Who may.** Whoever may change the scope's members: the host's `AccessAsync` with `Edit`, or a site admin. Anyone
+  else is 403, and a scope no host keeps is 404, as for the members. A personal token limited to some scopes is limited
+  here by the same `AccessAsync`.
+- **Which kinds.** `type` is `Account` or `Group`; absent, both. A kind is searched only when the caller may give some
+  role the scope offers to it (no groups for a manager who gives only person roles).
+- **What it finds.** At least two characters, counted as a person counts them (Unicode text elements, so two Arabic
+  letters are enough); fewer answers nothing. Accounts by username, display name and the names in other languages,
+  anywhere in them, and by an email address only when it's the whole address (any case), so the search can't list a
+  site's addresses by their start. Groups by name.
+- **Who it leaves out.** Accounts that aren't active (deactivated, or locked by an admin; a sign-in lockout after wrong
+  passwords hides no one), merged into another, or erased; service
+  accounts, except agents (flagged `isAgent`, since they may hold roles below admin; the host's `RefuseAsync` still
+  applies when one is added); and anonymous visitors, who have no search.
+- **What it says.** An account's id, username and display name, and whether it's an agent: no address, status or
+  directory. A group's id and name.
+- **How many.** 20 of each kind, exact username or name matches first, then by display name or name.
+- **The host's say.** `IScopeMembership.FilterCandidatesAsync(scopeKey, found)` narrows what was found (a unit's
+  manager sees only the company's people); it returns all of them by default.
+- **How often.** 60 searches a minute for each caller (`IGuardRateLimits`, so several servers count together); past
+  it, 429 with `Guard:TooManyRequests`. A search too short to look is answered without counting.
+- Nothing is written, so there's no step-up and no security log line.
+
+In the guard area, `ScopeMembersScreen`'s pickers search here by default, and fall back to `/accounts` and `/groups`
+when the server has no such route (a 0.10.0 server answers 405, a proxy may answer 404; a 403 or 429 is shown, not
+fallen back from); a host's `searchAccounts` and `searchGroups` still win.

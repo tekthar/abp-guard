@@ -25,6 +25,15 @@ public sealed record AddScopeMemberInput(string RoleKey, string PrincipalType, G
 /// <summary>A member's role, its end (kept when null), and the host's details.</summary>
 public sealed record ChangeScopeMemberInput(string RoleKey, DateTime? ValidUntil, JsonObject? Details);
 
+/// <summary>An account a scope's editor may add (0.11.0): who it is, no address; whether it's an agent.</summary>
+public sealed record ScopeCandidateAccountDto(Guid Id, string Username, string DisplayName, bool IsAgent);
+
+/// <summary>A group a scope's editor may add (0.11.0).</summary>
+public sealed record ScopeCandidateGroupDto(Guid Id, string Name);
+
+/// <summary>People and groups to add to a scope (0.11.0), 20 of each at most, the closest first.</summary>
+public sealed record ScopeCandidatesDto(List<ScopeCandidateAccountDto> Accounts, List<ScopeCandidateGroupDto> Groups);
+
 /// <summary>
 /// A scope's members, for the host's scopes (0.10.0): a project's, a unit's, a team's people, as grants on its scope key
 /// (<c>project:{id}</c>, URL-encoded). Who may read and change them, and which roles they may give, is the host's
@@ -57,6 +66,24 @@ public class ScopeMembersController(ScopeMembers members, IGuardSiteDefaults sit
         bool admin = await SiteAdminAsync(cancellationToken);
         GrantInfo grant = await members.ChangeAsync(scopeKey, grantId, input.RoleKey, input.ValidUntil, input.Details, CurrentAccountId, admin, cancellationToken);
         return MemberOf(await members.ReadAsync(scopeKey, admin, cancellationToken), grant.Id);
+    }
+
+    /// <summary>
+    /// People and groups to add (0.11.0), for whoever may change the members: active accounts by username, names or their
+    /// whole email address, and groups by name, from two characters; <c>type</c> is Account or Group, both when absent.
+    /// 60 searches a minute for each caller.
+    /// </summary>
+    [HttpGet("candidates")]
+    public async Task<ScopeCandidatesDto> Candidates(string scopeKey, [FromQuery] string? search, [FromQuery] string? type, CancellationToken cancellationToken)
+    {
+        PrincipalType? kind = string.IsNullOrWhiteSpace(type) ? null
+            : Enum.TryParse(type, ignoreCase: true, out PrincipalType parsed) && parsed is PrincipalType.Account or PrincipalType.Group ? parsed
+            : throw new UserFriendlyException("Search for type Account or Group, or leave type out for both: anonymous visitors are added without a search.");
+        IReadOnlyList<ScopeCandidate> found = await members.CandidatesAsync(scopeKey, search, kind, CurrentAccountId, await SiteAdminAsync(cancellationToken),
+            cancellationToken);
+        return new ScopeCandidatesDto(
+            [.. found.Where(c => c.Type == PrincipalType.Account).Select(c => new ScopeCandidateAccountDto(c.Id, c.Username ?? "", c.Name, c.IsAgent))],
+            [.. found.Where(c => c.Type == PrincipalType.Group).Select(c => new ScopeCandidateGroupDto(c.Id, c.Name))]);
     }
 
     [HttpDelete("{grantId:guid}")]
