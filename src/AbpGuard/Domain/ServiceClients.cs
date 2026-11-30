@@ -112,6 +112,9 @@ public class ServiceClient : Entity<Guid>
         return had;
     }
 
+    /// <summary>A deliberate lock until then: no address gets a token, and its live tokens stop. Locking again replaces the time.</summary>
+    public void Lock(DateTime until) => LockedUntil = until;
+
     /// <summary>Clears a deliberate lock. False when it wasn't locked.</summary>
     public bool Unlock(DateTime now)
     {

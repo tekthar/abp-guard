@@ -129,16 +129,30 @@ public sealed partial class GuardAloneTests
             Assert.Null((await clients.FindAsync(made.Client.ClientId))!.LockedUntil);
             Assert.Contains("203.0.113.7", await SqlAsync(
                 "SELECT \"Detail\" FROM guard.security_events WHERE \"Type\" = 'service-client.locked' AND \"TargetName\" = 'limit-robot'"));
+
+            // An admin's unlock lets the locked address back in (the real server, say, that tried a secret replaced with no
+            // overlap), and the audit names it. Unlocking again, with nothing locked, writes nothing.
+            await clients.UnlockAsync(made.Client.Id);
+            Assert.Equal(HttpStatusCode.OK, (await ClientTokenAsync(made.Client.ClientId, made.Secret, via: fromA)).Status);
+            Assert.Contains("203.0.113.7", await SqlAsync(
+                "SELECT \"Detail\" FROM guard.security_events WHERE \"Type\" = 'service-client.unlocked' AND \"TargetName\" = 'limit-robot'"));
+            await clients.UnlockAsync(made.Client.Id);
+            Assert.Equal("1", await SqlAsync("SELECT count(*) FROM guard.security_events WHERE \"Type\" = 'service-client.unlocked' AND \"TargetName\" = 'limit-robot'"));
         }
 
-        // A deliberate lock, an admin's or the host's, keeps every address out until it's unlocked.
-        await SqlAsync($"UPDATE guard.service_clients SET \"LockedUntil\" = now() + interval '1 hour' WHERE \"Id\" = '{made.Client.Id}'");
+        // A hold, a deliberate lock (an admin's or the host's), keeps every address out until it's unlocked; it must end in
+        // the future, within a year.
+        await Assert.ThrowsAsync<Volo.Abp.UserFriendlyException>(() => clients.LockAsync(made.Client.Id, DateTime.UtcNow.AddMinutes(-1)));
+        await Assert.ThrowsAsync<Volo.Abp.UserFriendlyException>(() => clients.LockAsync(made.Client.Id, DateTime.UtcNow.AddDays(366)));
+        await clients.LockAsync(made.Client.Id, DateTime.UtcNow.AddHours(1));
+        Assert.NotNull((await clients.FindAsync(made.Client.ClientId))!.LockedUntil);
         Assert.Equal("invalid_client", (await ClientTokenAsync(made.Client.ClientId, made.Secret)).Body.GetProperty("error").GetString());
+        Assert.Equal("1", await SqlAsync("SELECT count(*) FROM guard.security_events WHERE \"Type\" = 'service-client.held' AND \"TargetName\" = 'limit-robot'"));
         await clients.UnlockAsync(made.Client.Id);
         Assert.Equal(HttpStatusCode.OK, (await ClientTokenAsync(made.Client.ClientId, made.Secret)).Status);
 
         // The rate limit counts the client's tokens of the last hour, on every server: past it, refused, and audited once.
-        options.ServiceClients.TokensPerHour = 3;
+        options.ServiceClients.TokensPerHour = 4;
         try
         {
             Assert.Equal(HttpStatusCode.OK, (await ClientTokenAsync(made.Client.ClientId, made.Secret)).Status);
@@ -152,7 +166,7 @@ public sealed partial class GuardAloneTests
             options.ServiceClients.TokensPerHour = 60;
         }
 
-        Assert.Equal("service-client.locked,service-client.unlocked,service-client.rate-limited",
+        Assert.Equal("service-client.locked,service-client.unlocked,service-client.unlocked,service-client.rate-limited",
             await AuditAsync("limit-robot", "service-client.locked", "service-client.unlocked", "service-client.rate-limited"));
 
         // Switched off: no token, and one given before stops at the next request.

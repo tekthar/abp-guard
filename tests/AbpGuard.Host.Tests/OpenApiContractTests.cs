@@ -8,7 +8,7 @@ namespace AbpGuard.Host.Tests;
 /// <summary>
 /// Guard's API document, kept in docs/openapi/abpguard.json: what a host's screens generate their types from (@abpjs/ui's
 /// guard area). The sample serves it at /openapi/abpguard.json, here with every feature on (the sample alone turns
-/// directories, OAuth apps, client registration, merges and handoff off), so it holds every route AbpGuard.HttpApi can
+/// directories, OAuth apps, client registration, merges and handoff off, and service clients are off by default), so it holds every route AbpGuard.HttpApi can
 /// serve; this fails when the kept copy differs, as it does after any change to the API or the version, and
 /// ABP_GUARD_UPDATE_OPENAPI=1 writes it instead.
 /// Needs Postgres: localhost:5432 (postgres/postgres), or the server GUARD_TEST_POSTGRES names.
@@ -20,7 +20,7 @@ public sealed class OpenApiContractTests : IAsyncLifetime
         Environment.GetEnvironmentVariable("GUARD_TEST_POSTGRES") is { Length: > 0 } server ? server : "Host=localhost;Port=5432;Username=postgres;Password=postgres";
 
     /// <summary>The features the sample turns off, on for the document.</summary>
-    private static readonly string[] Features = ["Directories", "OAuthApps", "ClientRegistration", "Merges", "Handoff"];
+    private static readonly string[] Features = ["Directories", "OAuthApps", "ClientRegistration", "Merges", "Handoff", "ServiceClients"];
 
     private readonly string _database = "guard_openapi_" + Guid.NewGuid().ToString("N")[..12];
     private WebApplicationFactory<Program>? _factory;

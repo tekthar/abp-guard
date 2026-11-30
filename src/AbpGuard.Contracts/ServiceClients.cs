@@ -60,7 +60,19 @@ public interface IServiceClients
     /// <summary>Ends the previous secret now, for a holder that has switched over. Nothing happens when there's none.</summary>
     Task EndPreviousSecretAsync(Guid clientId, CancellationToken cancellationToken = default);
 
-    /// <summary>Unlocks a client locked out by wrong secrets. Nothing happens when it isn't locked.</summary>
+    /// <summary>
+    /// Holds the client until <paramref name="until"/> (in the future, at most a year away): a deliberate lock that keeps
+    /// every address out and stops its live tokens at once, while someone looks into a runaway or suspect integration.
+    /// Unlike deleting it, it's undone by <see cref="UnlockAsync"/>, and the holder needn't change anything. Locking again
+    /// replaces the time. Works with the switch off.
+    /// </summary>
+    Task LockAsync(Guid clientId, DateTime until, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Unlocks the client: ends a deliberate lock (<see cref="LockAsync"/>), and lets back in each address that wrong
+    /// secrets locked out of it, as when the real server tried a secret replaced with no overlap before it had the new one.
+    /// Nothing happens, and nothing is audited, when neither is locked.
+    /// </summary>
     Task UnlockAsync(Guid clientId, CancellationToken cancellationToken = default);
 
     /// <summary>

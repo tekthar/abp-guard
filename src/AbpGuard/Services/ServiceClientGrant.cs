@@ -65,7 +65,7 @@ public class ServiceClientGrant(GuardDb guardDb, OidcDbContext oidc, SecurityLog
         }
 
         GuardServiceClientLockout lockout = options.Value.ServiceClients.Lockout;
-        if (await limits.CountAsync(LockKey(client, ip), TimeSpan.FromMinutes(lockout.Minutes), cancellationToken) > 0)
+        if (await limits.CountAsync(LockKey(client.Id, ip), TimeSpan.FromMinutes(lockout.Minutes), cancellationToken) > 0)
         {
             return false;
         }
@@ -77,7 +77,7 @@ public class ServiceClientGrant(GuardDb guardDb, OidcDbContext oidc, SecurityLog
             return false;
         }
 
-        await limits.ResetAsync(FailKey(client, ip), cancellationToken);
+        await limits.ResetAsync(FailKey(client.Id, ip), cancellationToken);
         _matched = (client.Id, match);
         return true;
     }
@@ -91,18 +91,20 @@ public class ServiceClientGrant(GuardDb guardDb, OidcDbContext oidc, SecurityLog
     {
         await signIns.RecordFailureAsync(ip, cancellationToken);
         GuardServiceClientLockout lockout = options.Value.ServiceClients.Lockout;
-        await limits.AddAsync(FailKey(client, ip), cancellationToken);
-        if (await limits.CountAsync(FailKey(client, ip), TimeSpan.FromMinutes(lockout.WindowMinutes), cancellationToken) >= lockout.Attempts
-            && await limits.TryTakeAsync(LockKey(client, ip), 1, TimeSpan.FromMinutes(lockout.Minutes), cancellationToken))
+        await limits.AddAsync(FailKey(client.Id, ip), cancellationToken);
+        if (await limits.CountAsync(FailKey(client.Id, ip), TimeSpan.FromMinutes(lockout.WindowMinutes), cancellationToken) >= lockout.Attempts
+            && await limits.TryTakeAsync(LockKey(client.Id, ip), 1, TimeSpan.FromMinutes(lockout.Minutes), cancellationToken))
         {
-            await limits.ResetAsync(FailKey(client, ip), cancellationToken);
+            await limits.ResetAsync(FailKey(client.Id, ip), cancellationToken);
             await AuditAsync(client, SecurityAuditTypes.ServiceClientLocked, cancellationToken, ("from", ip), ("lockedUntil", now.AddMinutes(lockout.Minutes)));
         }
     }
 
-    private static string FailKey(ServiceClient client, string? ip) => $"service-client-fail|{client.Id}|{ip}";
+    /// <summary>The rate-limit key that counts an address's wrong secrets for a client (also cleared by an admin's unlock).</summary>
+    internal static string FailKey(Guid client, string? ip) => $"service-client-fail|{client}|{ip}";
 
-    private static string LockKey(ServiceClient client, string? ip) => $"service-client-lock|{client.Id}|{ip}";
+    /// <summary>The rate-limit key of an address's lock on a client, taken after too many wrong secrets.</summary>
+    internal static string LockKey(Guid client, string? ip) => $"service-client-lock|{client}|{ip}";
 
     /// <summary>
     /// The token for a client OpenIddict has authenticated (its secret checked above): its principal, or why not. The

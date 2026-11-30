@@ -22,7 +22,8 @@ namespace AbpGuard.Services;
 /// </summary>
 [ExposeServices(typeof(IServiceClients), typeof(ServiceClientManager))]
 public class ServiceClientManager(GuardDb guardDb, SecurityLog audit, IGuardEventSink events, PersonalTokens tokens, ActingContext acting,
-    IOpenIddictApplicationManager applications, IOptions<GuardOptions> options, IOptions<GuardNames> names, Data.OidcDbContext oidc)
+    IOpenIddictApplicationManager applications, IOptions<GuardOptions> options, IOptions<GuardNames> names, Data.OidcDbContext oidc,
+    IGuardRateLimits limits)
     : IServiceClients, ITransientDependency
 {
     private const string Base32 = "abcdefghijklmnopqrstuvwxyz234567";
@@ -143,17 +144,92 @@ public class ServiceClientManager(GuardDb guardDb, SecurityLog audit, IGuardEven
             return "";
         }, cancellationToken);
 
-    public Task UnlockAsync(Guid clientId, CancellationToken cancellationToken = default) =>
-        ChangeAsync(clientId, (db, client, account) =>
+    /// <summary>The longest a deliberate lock may last.</summary>
+    public static readonly TimeSpan LongestLock = TimeSpan.FromDays(365);
+
+    public Task LockAsync(Guid clientId, DateTime until, CancellationToken cancellationToken = default)
+    {
+        until = until.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(until, DateTimeKind.Utc) : until.ToUniversalTime();
+        DateTime now = DateTime.UtcNow;
+        if (until <= now || until > now + LongestLock)
         {
-            if (!client.Unlock(DateTime.UtcNow))
+            throw new UserFriendlyException("Lock the client until a time in the future, at most a year away.");
+        }
+
+        return ChangeAsync(clientId, (db, client, account) =>
+        {
+            client.Lock(until);
+            audit.Add(db, SecurityAuditTypes.ServiceClientHeld, Target(account), new { client = client.Id, clientId = client.ClientId, name = client.Name, until });
+            return "";
+        }, cancellationToken);
+    }
+
+    public async Task UnlockAsync(Guid clientId, CancellationToken cancellationToken = default)
+    {
+        // The addresses wrong secrets locked out: each lock was audited, with its address, by the server that took it, and
+        // the rate-limit keys are kept hashed, so the log is how they're found. Those still locked are let back in.
+        GuardServiceClientLockout lockout = options.Value.ServiceClients.Lockout;
+        TimeSpan window = TimeSpan.FromMinutes(lockout.Minutes);
+        List<string?> addresses = await guardDb.RunAsync(async db =>
+        {
+            Guid accountId = await db.ServiceClients.Where(c => c.Id == clientId).Select(c => (Guid?)c.AccountId).FirstOrDefaultAsync(cancellationToken)
+                ?? throw new EntityNotFoundException(typeof(ServiceClient), clientId);
+            DateTime since = DateTime.UtcNow - window;
+            List<string?> details = await db.SecurityEvents.AsNoTracking()
+                .Where(e => e.Type == SecurityAuditTypes.ServiceClientLocked && e.TargetId == accountId && e.Time >= since)
+                .Select(e => e.Detail).ToListAsync(cancellationToken);
+            return details.Select(d => LockedAddress(d, clientId)).Where(a => a.Locked).Select(a => a.From).Distinct().ToList();
+        }, cancellationToken: cancellationToken);
+
+        List<string> cleared = [];
+        foreach (string? from in addresses)
+        {
+            if (await limits.CountAsync(ServiceClientGrant.LockKey(clientId, from), window, cancellationToken) > 0)
+            {
+                await limits.ResetAsync(ServiceClientGrant.LockKey(clientId, from), cancellationToken);
+                await limits.ResetAsync(ServiceClientGrant.FailKey(clientId, from), cancellationToken);
+                cleared.Add(from ?? "");
+            }
+        }
+
+        await ChangeAsync(clientId, (db, client, account) =>
+        {
+            bool held = client.Unlock(DateTime.UtcNow);
+            if (!held && cleared.Count == 0)
             {
                 return null;
             }
 
-            audit.Add(db, SecurityAuditTypes.ServiceClientUnlocked, Target(account), new { client = client.Id, clientId = client.ClientId, name = client.Name });
+            audit.Add(db, SecurityAuditTypes.ServiceClientUnlocked, Target(account),
+                new { client = client.Id, clientId = client.ClientId, name = client.Name, held, addresses = cleared });
             return "";
         }, cancellationToken);
+    }
+
+    /// <summary>The address a lockout entry names, when it's this client's.</summary>
+    private static (bool Locked, string? From) LockedAddress(string? detail, Guid clientId)
+    {
+        if (detail is null)
+        {
+            return (false, null);
+        }
+
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(detail);
+            JsonElement root = doc.RootElement;
+            if (!root.TryGetProperty("client", out JsonElement client) || !client.TryGetGuid(out Guid id) || id != clientId)
+            {
+                return (false, null);
+            }
+
+            return (true, root.TryGetProperty("from", out JsonElement from) && from.ValueKind == JsonValueKind.String ? from.GetString() : null);
+        }
+        catch (JsonException)
+        {
+            return (false, null);
+        }
+    }
 
     public async Task DeleteAsync(Guid clientId, CancellationToken cancellationToken = default)
     {

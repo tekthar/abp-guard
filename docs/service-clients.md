@@ -4,9 +4,9 @@ Status: **draft, reviewed twice (22 Nov: the secret check moved to the applicati
 `IServiceClients`) and step 2 (the grant and the handlers) done 30 Nov 2026. What step 2 found is under "As built".
 
 **In 0.11.0:** steps 1 and 2, off by default (`Guard:Features:ServiceClients`). A host makes and manages clients through
-`IServiceClients`. Steps 3 to 5 come in a later release: Guard's admin endpoints and their OpenAPI, the panel in
-@abpjs/ui, and the full upgrading notes. Until then there's no screen or endpoint for clients, and a deliberate lock
-(`LockedUntil`) is set only by the host, in the database.
+`IServiceClients`. **Step 3** (the admin endpoints, the hold, and an unlock that also clears address locks) is done on
+main for the next release, after review of the plan (30 Nov); see "In Guard's administration". Steps 4 and 5
+(the panel in @abpjs/ui, the full upgrading notes) follow.
 
 ## Why
 
@@ -162,8 +162,9 @@ a wrong secret:**
   - The address is the request's `RemoteIpAddress`. Behind a proxy, the host must set up forwarded headers, as sign-in's
     rate limit already needs. Otherwise every server looks like the proxy, and one guesser locks them all out.
   - The counters are the site's rate limits (`IGuardRateLimits`), shared by every server. An address lock ends on its
-    own; an admin's unlock clears only a deliberate lock.
-  - `locked_until` on the row is a deliberate lock, an admin's or the host's, that keeps every address out.
+    own, or an admin's unlock clears it with any hold (step 3).
+  - `locked_until` on the row is a deliberate lock, the hold, an admin's or the host's, that keeps every address out
+    (`LockAsync`, `POST …/lock`).
   - `last_used_*` changes in one conditional update (`ExecuteUpdate`), written only when over a minute old, never
     read-modify-write.
 
@@ -195,7 +196,8 @@ public interface IServiceClients
     Task<ServiceClientInfo?> FindAsync(string clientId, CancellationToken cancellationToken = default);
     Task<NewServiceClientSecret> NewSecretAsync(Guid clientId, TimeSpan? overlap = null, CancellationToken cancellationToken = default);
     Task EndPreviousSecretAsync(Guid clientId, CancellationToken cancellationToken = default);
-    Task UnlockAsync(Guid clientId, CancellationToken cancellationToken = default);
+    Task LockAsync(Guid clientId, DateTime until, CancellationToken cancellationToken = default);  // step 3: a hold
+    Task UnlockAsync(Guid clientId, CancellationToken cancellationToken = default);  // ends a hold, clears address locks
     Task DeleteAsync(Guid clientId, CancellationToken cancellationToken = default);
 }
 ```
@@ -208,19 +210,34 @@ marketplace's `LinkedSite` follows its client's deletion.
 
 ## In Guard's administration
 
-**Endpoints**, next to the service account's tokens (`api/guard/service-accounts/{id}/...`), behind the feature:
+**Endpoints**, next to the service account's tokens (`api/guard/service-accounts/{id}/clients`), for site admins.
+`{clientId}` is Guard's id for the client (`ServiceClientInfo.Id`), never its `svc_` client ID; one that isn't the
+account's answers 404, as one that doesn't exist does.
 
-| | |
-|---|---|
-| `GET clients` | the account's clients |
-| `POST clients` | a new client, with its secret once |
-| `POST clients/{clientId}/secret` | a new secret, with the overlap (optional) |
-| `DELETE clients/{clientId}/previous-secret` | end the previous secret now |
-| `POST clients/{clientId}/unlock` | unlock it |
-| `DELETE clients/{clientId}` | delete it |
+| | Step-up | Needs the switch |
+|---|---|---|
+| `GET` | | |
+| `POST` a new client, with its secret once | `service-accounts` | yes |
+| `POST {clientId}/secret` a new secret, with `overlapHours` (0 to 168, optional) | `service-accounts` | yes |
+| `DELETE {clientId}/previous-secret` end the previous secret now | | |
+| `POST {clientId}/lock` hold it `until` a time (future, within a year) | | |
+| `POST {clientId}/unlock` end a hold, and let locked-out addresses back in | `service-accounts` | |
+| `DELETE {clientId}` delete it | | |
 
-- Every write takes the strong step-up of the existing category `service-accounts`. That's the same as making a token
-  for the account; no new category.
+- **Only what gives access takes the step-up** (review, 30 Nov): making a client, a new secret, unlocking. Holding,
+  ending a previous secret and deleting are the safe direction; stopping a leak never waits on a step-up, as revoking
+  a service account's token never has.
+- **Only what gives access needs the switch.** A site that turns service clients off after using them can still list,
+  hold, unlock and delete what it made (`IServiceClients` promises the same).
+- **The hold** (`IServiceClients.LockAsync`, `locked_until`) is the one reversible pause: no address gets a token and
+  live tokens stop at once (the validation handler reads it), while someone looks into a runaway or suspect
+  integration. Deleting can't be undone, and a new secret needs the other side to change. Holding again replaces the
+  time. It's audited as `service-client.held`, apart from `service-client.locked` (wrong secrets locking an address),
+  which is an attack signal a rule may watch.
+- **Unlock** ends a hold and also lets back in each address wrong secrets locked out, as when the real server tried a
+  secret replaced with no overlap before it had the new one. The rate-limit keys are kept hashed, so the addresses come
+  from this client's `service-client.locked` entries of the last `Lockout.Minutes`; each still locked has its lock and
+  failure count reset. The audit names them. With nothing locked, nothing happens and nothing is audited.
 - The OpenAPI document (`docs/openapi/abpguard.json`) gets them, and the token endpoint's new grant is noted in
   `docs/upgrading.md`.
   - The notes also give the new `amr` value `client`, for hosts with their own `amr` checks. A client token carries
