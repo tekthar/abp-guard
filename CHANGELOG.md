@@ -4,7 +4,7 @@ All notable changes to AbpGuard (Toda.Guard until 0.1.0) are written here. The f
 and the packages follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html): before 1.0, a minor version may
 change the API.
 
-## [Unreleased]
+## [0.12.0] - 2026-11-30
 
 ### Added
 
