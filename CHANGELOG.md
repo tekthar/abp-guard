@@ -4,6 +4,14 @@ All notable changes to AbpGuard (Toda.Guard until 0.1.0) are written here. The f
 and the packages follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html): before 1.0, a minor version may
 change the API.
 
+## [0.15.0] - 2026-12-01
+
+### Changed
+
+- **`IGuardRateLimits` moved to AbpGuard.Contracts.** Its namespace (`AbpGuard`) and members are unchanged, and
+  AbpGuard forwards the type, so code built against 0.14.0 and before keeps working. A host's own code can now count with
+  the site's limits by referencing the contracts alone; the default (`PostgresGuardRateLimits`) stays in AbpGuard.
+
 ## [0.14.0] - 2026-11-30
 
 ### Added
