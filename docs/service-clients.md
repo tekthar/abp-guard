@@ -154,6 +154,8 @@ a wrong secret:**
     over that limit is refused before any lookup, so a guesser is stopped whichever client it tries. An unknown client
     ID counts the same way.
   - With 256-bit secrets, neither limit is what protects the secret; they keep a guesser's traffic down.
+  - The address is the request's `RemoteIpAddress`. Behind a proxy, the host must set up forwarded headers, as sign-in's
+    rate limit already needs. Otherwise every server looks like the proxy, and one guesser locks them all out.
   - The counters are the site's rate limits (`IGuardRateLimits`), shared by every server. An address lock ends on its
     own; an admin's unlock clears only a deliberate lock.
   - `locked_until` on the row is a deliberate lock, an admin's or the host's, that keeps every address out.
