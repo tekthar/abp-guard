@@ -72,6 +72,8 @@ public sealed class MailRoutesTests : IAsyncLifetime
         Assert.Equal((MailStatus.Sent, "test", NotifyMailTemplates.Test, "ana@example.test", 1, 1), (sent.Status, sent.Source, sent.Template, sent.Address, sent.Attempts, sent.MaxAttempts));
         Assert.Equal("Test message from this server", sent.Subject);
         Assert.Contains("Hello ana@example.test, mail from this server works.", sent.Text);
+        // The time itself goes in the model, written in the recipient's time zone (the site's, UTC, for an address alone).
+        Assert.Matches(@"Sent \d{4}-\d{2}-\d{2} \d{2}:\d{2} \(UTC\)\.", sent.Text);
         Assert.Single(Directory.GetFiles(_pickup, "*.eml"));
 
         // The sender's name, once saved; the caller's language, Arabic here.

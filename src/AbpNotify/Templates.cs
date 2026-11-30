@@ -86,8 +86,9 @@ public sealed partial class NotifyTemplateRenderer(IOptions<NotifyTemplateOption
     {
         NotifyTemplate template = Find(key);
         (string lang, NotifyTemplateText text) = Pick(template, language);
-        string? subject = text.Subject is null ? null : Fill(text.Subject, model, lang);
-        string markdown = Fill(text.Body, model, lang);
+        TimeZoneInfo zone = Zone(timeZone);
+        string? subject = text.Subject is null ? null : Fill(text.Subject, model, lang, zone);
+        string markdown = Fill(text.Body, model, lang, zone);
         MarkdownDocument document = Markdown.Parse(markdown, Pipeline);
         foreach (LinkInline link in document.Descendants<LinkInline>().ToList())
         {
@@ -172,10 +173,23 @@ public sealed partial class NotifyTemplateRenderer(IOptions<NotifyTemplateOption
     }
 
     /// <summary>Fills <c>{{ name }}</c> and <c>{{ a.b }}</c> from the model; a value that isn't there is empty.</summary>
-    private static string Fill(string text, IReadOnlyDictionary<string, object?> model, string language) =>
-        Placeholder().Replace(text, m => Value(model, m.Groups[1].Value, language));
+    private static string Fill(string text, IReadOnlyDictionary<string, object?> model, string language, TimeZoneInfo zone) =>
+        Placeholder().Replace(text, m => Value(model, m.Groups[1].Value, language, zone));
 
-    private static string Value(IReadOnlyDictionary<string, object?> model, string path, string language)
+    /// <summary>The recipient's time zone (an IANA or Windows id), or UTC when the server doesn't know it.</summary>
+    private static TimeZoneInfo Zone(string timeZone)
+    {
+        try
+        {
+            return TimeZoneInfo.FindSystemTimeZoneById(timeZone);
+        }
+        catch (Exception ex) when (ex is TimeZoneNotFoundException or InvalidTimeZoneException or ArgumentException)
+        {
+            return TimeZoneInfo.Utc;
+        }
+    }
+
+    private static string Value(IReadOnlyDictionary<string, object?> model, string path, string language, TimeZoneInfo zone)
     {
         object? current = model;
         foreach (string part in path.Split('.'))
@@ -191,6 +205,10 @@ public sealed partial class NotifyTemplateRenderer(IOptions<NotifyTemplateOption
         return current switch
         {
             null => "",
+            // A time, in the recipient's time zone: a value without a kind is taken as UTC, as the outbox's are.
+            DateTime t => TimeZoneInfo.ConvertTimeFromUtc(t.Kind == DateTimeKind.Local ? t.ToUniversalTime() : DateTime.SpecifyKind(t, DateTimeKind.Utc), zone)
+                .ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
+            DateTimeOffset t => TimeZoneInfo.ConvertTime(t, zone).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
             IFormattable f => f.ToString(null, CultureInfo.GetCultureInfo(language)),
             _ => current.ToString() ?? "",
         };

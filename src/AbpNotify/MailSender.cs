@@ -411,7 +411,7 @@ public static class NotifyMailServices
 public static class NotifyMailTemplates
 {
     /// <summary>
-    /// The test message. Its model: <c>from</c> (the name mail goes out under), <c>now</c> (when it was sent, in UTC), and
+    /// The test message. Its model: <c>from</c> (the name mail goes out under), <c>now</c> (when it was sent, a UTC time the renderer writes in the recipient's time zone), and
     /// the outbox's <c>recipient</c>. An application with its own wording registers a template of this key.
     /// </summary>
     public const string Test = "mail.test";
@@ -429,8 +429,8 @@ internal sealed class MailTestTemplate : IConfigureOptions<NotifyTemplateOptions
 
         options.Add(new NotifyTemplate(NotifyMailTemplates.Test, NotifyTemplateKinds.Email, new Dictionary<string, NotifyTemplateText>
         {
-            ["en"] = new("Test message from {{ from }}", "Hello {{ recipient.name }}, mail from {{ from }} works.\n\nSent {{ now }}."),
-            ["ar"] = new("رسالة تجريبية من {{ from }}", "مرحبًا {{ recipient.name }}، البريد من {{ from }} يعمل.\n\nأُرسلت {{ now }}."),
+            ["en"] = new("Test message from {{ from }}", "Hello {{ recipient.name }}, mail from {{ from }} works.\n\nSent {{ now }} ({{ recipient.time_zone }})."),
+            ["ar"] = new("رسالة تجريبية من {{ from }}", "مرحبًا {{ recipient.name }}، البريد من {{ from }} يعمل.\n\nأُرسلت {{ now }} ({{ recipient.time_zone }})."),
         }));
     }
 }

@@ -68,7 +68,9 @@ public class NotifyMailController(IServiceProvider services, INotifyRights right
             new Dictionary<string, object?>
             {
                 ["from"] = from,
-                ["now"] = DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture),
+                // The time itself, so an application's own engine formats it (a Liquid date filter); the package's renderer
+                // writes it in the recipient's time zone.
+                ["now"] = DateTime.UtcNow,
             },
             services.GetRequiredService<IOptions<NotifyOptions>>().Value.MailChannel, Source: "test")
         {

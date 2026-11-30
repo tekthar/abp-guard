@@ -176,6 +176,22 @@ public sealed class OutboxTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_time_is_written_in_the_recipients_time_zone()
+    {
+        await using NotifyApp app = await StartAsync();
+        DateTime when = new(2026, 10, 9, 5, 0, 0, DateTimeKind.Utc);
+        NotifySent sent = await app.Get<INotifyMessenger>().SendAsync(new NotifyMessage("due", [NotifyRecipient.Address("dev@example.com", "Dev")],
+            Model(("when", when))) { TimeZone = "Asia/Riyadh" }, default);
+        MailLogDto logged = (await app.Get<NotifyMailLog>().GetAsync(Assert.Single(sent.Messages), default))!;
+        Assert.Contains("Due 2026-10-09 08:00.", logged.Text);
+
+        // A zone the server doesn't know writes it in UTC.
+        sent = await app.Get<INotifyMessenger>().SendAsync(new NotifyMessage("due", [NotifyRecipient.Address("dev@example.com", "Dev")],
+            Model(("when", when))) { TimeZone = "Nowhere/Unknown" }, default);
+        Assert.Contains("Due 2026-10-09 05:00.", (await app.Get<NotifyMailLog>().GetAsync(Assert.Single(sent.Messages), default))!.Text);
+    }
+
+    [Fact]
     public async Task The_log_is_read_newest_first_and_kept_its_days()
     {
         await using NotifyApp app = await StartAsync(("Mail:KeepDays", "30"));

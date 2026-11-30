@@ -4,6 +4,15 @@ All notable changes to AbpGuard (Toda.Guard until 0.1.0) are written here. The f
 and the packages follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html): before 1.0, a minor version may
 change the API.
 
+## [Unreleased]
+
+### Fixed
+
+- **The test message says when it was sent** (`POST api/notify/mail/test`). Its `now` is the time itself, no longer
+  text, so an application's own engine formats it (a Liquid `date` filter wrote nothing for text). AbpNotify's own
+  renderer writes a time (`DateTime`, `DateTimeOffset`) in the recipient's time zone, `yyyy-MM-dd HH:mm`, and its test
+  message names the zone.
+
 ## [0.15.0] - 2026-12-01
 
 ### Changed

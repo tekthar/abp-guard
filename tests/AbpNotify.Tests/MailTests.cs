@@ -198,7 +198,8 @@ public sealed class MailHost : AbpModule
             {
                 ["en"] = new("Your code", "Your code is {{ code }}."),
             }, Secret: true))
-            .Add(new NotifyTemplate("ping", NotifyTemplateKinds.Message, new Dictionary<string, NotifyTemplateText> { ["en"] = new(null, "Ping {{ n }}") })));
+            .Add(new NotifyTemplate("ping", NotifyTemplateKinds.Message, new Dictionary<string, NotifyTemplateText> { ["en"] = new(null, "Ping {{ n }}") }))
+            .Add(new NotifyTemplate("due", NotifyTemplateKinds.Email, new Dictionary<string, NotifyTemplateText> { ["en"] = new("Due", "Due {{ when }}.") })));
     }
 
     private sealed class MessengerStepUp(INotifyMessenger messenger) : INotifyMailStepUp

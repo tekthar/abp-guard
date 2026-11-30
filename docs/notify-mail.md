@@ -125,7 +125,8 @@ The package's renderer serves until the application registers its own `INotifyTe
 - **A template** has a key, a kind (`email`, or `message` for a chat or a phone), whether it carries a secret, and its
   texts by language: a subject (mail only) and a body in Markdown.
 - **Placeholders** are `{{ name }}` and `{{ a.b }}`, filled from the model. A value missing from the model is left
-  empty. A template that's missing, or has no text, fails the message, and its log says why.
+  empty. A time (`DateTime`, `DateTimeOffset`) is written in the recipient's time zone, `yyyy-MM-dd HH:mm`.
+  A template that's missing, or has no text, fails the message, and its log says why.
 - **What people type is safe:** HTML in a value or a template is shown as text, never markup. A link goes only to
   `http`, `https` or `mailto`; any other loses its link and keeps its words. The plain text writes a link as
   "words (address)".
@@ -150,7 +151,7 @@ The site admins' routes (`INotifyRights`, as for notices) are:
 
 The test message is the package's, in English and Arabic. An application that wants its own wording registers a
 template with the key `mail.test` (`NotifyMailTemplates.Test`). Its model has `from` (the name mail goes out under)
-and `now`.
+and `now` (when it was sent: a UTC time, which the package's renderer writes in the recipient's time zone).
 
 **How long the log keeps a message:** the worker removes messages older than `Mail:KeepDays` (180 by default; 0 keeps
 them all), once an hour. It never removes one still waiting, or one of anyone under a legal hold (`INotifyMailHolds`,
