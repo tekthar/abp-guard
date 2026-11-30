@@ -119,6 +119,7 @@ public sealed class GuardPersonalData(Microsoft.Extensions.Options.IOptions<Guar
         new("guard.oidc_scopes", "what those apps may ask for"),
         new("guard.oidc_keys", "the keys sign-in tokens are signed with"),
         new("guard.data_protection_keys", "the keys Data Protection protects secrets with, for a host that keeps them in Guard's database"),
+        new("guard.site_keys", "the site's own keys, by what each is for (the proof of work's), under Data Protection"),
         new("guard.security_feed", "where the security log's feed goes, its secret (protected) and how far it got"),
         new("guard.security_alerts", "how far the security log was checked for alerts, and when each kind was last told"),
     ];

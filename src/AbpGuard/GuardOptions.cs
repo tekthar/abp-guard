@@ -73,6 +73,9 @@ public sealed class GuardOptions
 
     /// <summary>Service clients (Guard:ServiceClients:*), when Guard:Features:ServiceClients is on.</summary>
     public GuardServiceClientOptions ServiceClients { get; set; } = new();
+
+    /// <summary>The proof of work a visitor's browser does instead of a CAPTCHA (0.17.0, <see cref="Services.ProofOfWork"/>).</summary>
+    public GuardProofOfWorkOptions ProofOfWork { get; set; } = new();
 }
 
 /// <summary>
@@ -247,6 +250,37 @@ public sealed class GuardTwoFactorOptions
 public sealed class GuardSignUpOptions
 {
     public bool Open { get; set; }
+}
+
+/// <summary>
+/// The proof of work (0.17.0): how hard it is (the browser finds a number among <see cref="MaxNumber"/>, a second or so at
+/// 100,000), how long a challenge lasts, the site key it's signed with, and the provider name a page shows it by.
+/// </summary>
+public sealed class GuardProofOfWorkOptions
+{
+    private int _maxNumber = 100_000;
+
+    /// <summary>The numbers the browser looks among: 1,000 to 10,000,000.</summary>
+    public int MaxNumber
+    {
+        get => _maxNumber;
+        set => _maxNumber = Math.Clamp(value, 1_000, 10_000_000);
+    }
+
+    /// <summary>How long a challenge may be answered: 1 to 60 minutes, 10 by default.</summary>
+    public int Minutes { get; set; } = 10;
+
+    /// <summary>The site key it's signed with (<see cref="IGuardSiteKeys"/>).</summary>
+    public string KeyName { get; set; } = "proof-of-work";
+
+    /// <summary>The name a page knows it by, to show its own widget.</summary>
+    public string Provider { get; set; } = "proof-of-work";
+
+    /// <summary>
+    /// Whether sign-up asks it: off by default. A host that gives its own <see cref="ISignUpChallenges"/> asks that
+    /// instead, whatever this says.
+    /// </summary>
+    public bool SignUp { get; set; }
 }
 
 /// <summary>

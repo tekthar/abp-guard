@@ -27,6 +27,15 @@ public class SelfServiceController(SelfService self, SelfServiceLimiter limiter,
     [GuardFeature(nameof(GuardFeatures.SignUp))]
     public Task<SignUpInfoDto> Info(CancellationToken cancellationToken) => self.InfoAsync(cancellationToken);
 
+    /// <summary>
+    /// What the sign-up form asks to show the visitor is a person (0.17.0), fresh each time, as an answer counts once:
+    /// Guard's proof of work, the host's own, or nothing (no content) when the site asks none.
+    /// </summary>
+    [AllowAnonymous]
+    [HttpGet("signup/captcha")]
+    [GuardFeature(nameof(GuardFeatures.SignUp))]
+    public Task<SignUpChallenge?> Captcha(CancellationToken cancellationToken) => challenges.ChallengeAsync(cancellationToken);
+
     /// <summary>Creates an account that's active once its email is confirmed, and mails the link.</summary>
     [AllowAnonymous]
     [HttpPost("signup")]

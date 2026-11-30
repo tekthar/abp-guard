@@ -4,6 +4,20 @@ All notable changes to AbpGuard (Toda.Guard until 0.1.0) are written here. The f
 and the packages follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html): before 1.0, a minor version may
 change the API.
 
+## [0.17.0] - 2026-12-01
+
+### Added
+
+- **Guard's own proof of work on sign-up** ([docs/proof-of-work.md](docs/proof-of-work.md)): a CAPTCHA with no third
+  party, in ALTCHA's shape. `Guard:ProofOfWork:SignUp` turns it on (off by default, read on each request), with
+  `MaxNumber`, `Minutes`, `KeyName` and `Provider`. `GET api/guard/signup/captcha` gives the page its challenge
+  (`SignUpChallenge`: `provider`, `prompt`, `scriptUrl`, `siteKey`, `data`), or no content when the site asks none.
+  Each answer counts once on any server, through `IGuardRateLimits`. `ISignUpChallenges.ChallengeAsync` is new, with a
+  default that gives none, so a host's own challenges build as before. `ProofOfWork` and `ProofOfWorkSignUpChallenges`
+  are public for a host that wants them elsewhere.
+- **The site's own keys** (`IGuardSiteKeys`): named keys every server reads alike, by default in `guard.site_keys` (a
+  new table, migration `SiteKeys`) under Data Protection. A host that keeps such keys already gives its own.
+
 ## [0.16.0] - 2026-12-01
 
 ### Added

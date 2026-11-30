@@ -30,7 +30,7 @@ public class AbpGuardModule : AbpModule
     public const string GuardBearer = "GuardBearer";
 
     /// <summary>The packages' version, as Directory.Build.props gives it (scripts/check-release.sh checks the two agree).</summary>
-    public const string Version = "0.16.0";
+    public const string Version = "0.17.0";
 
     /// <summary>
     /// The scheme for a request: a personal access token, any other bearer token (OpenIddict's), or with no
@@ -64,12 +64,15 @@ public class AbpGuardModule : AbpModule
         // What the host uses of Guard: a feature switched off loses its endpoints.
         context.Services.AddOptions<Microsoft.AspNetCore.Mvc.MvcOptions>()
             .Configure<Microsoft.Extensions.Options.IOptions<GuardOptions>>((mvc, guard) => mvc.Conventions.Add(new GuardFeatureConvention(guard.Value.Features)));
-        // No tools for tokens to be limited to, and no challenge on sign-up, unless the host has them.
+        // No tools for tokens to be limited to, unless the host has them; on sign-up, Guard's proof of work where
+        // Guard:ProofOfWork:SignUp is on (0.17.0) and nothing where it's off, unless the host asks its own.
         context.Services.TryAddTransient<ITokenRestrictions, NoTokenRestrictions>();
-        context.Services.TryAddTransient<ISignUpChallenges, NoSignUpChallenges>();
+        context.Services.TryAddTransient<ISignUpChallenges, GuardSignUpChallenges>();
         // The sign-in look (0.16.0): kept in guard.sign_in_look, with no pictures until the host gives ISignInPictures.
         context.Services.TryAddTransient<ISignInLookStore, GuardSignInLookStore>();
         context.Services.TryAddTransient<ISignInPictures, NoSignInPictures>();
+        // The site's own keys (0.17.0): guard.site_keys, unless the host keeps its own.
+        context.Services.TryAddSingleton<IGuardSiteKeys, GuardSiteKeys>();
         // How Guard reaches people: its own texts to a pickup folder, unless the host sends them its way.
         context.Services.TryAddTransient<IGuardMessenger, PickupGuardMessenger>();
         Configure<AbpDbContextOptions>(options =>

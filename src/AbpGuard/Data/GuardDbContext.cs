@@ -32,6 +32,7 @@ public class GuardDbContext(DbContextOptions<GuardDbContext> options) : AbpDbCon
     public DbSet<RoleGrant> RoleGrants => Set<RoleGrant>();
     public DbSet<SignUpSettings> SignUpSettings => Set<SignUpSettings>();
     public DbSet<SignInLookRecord> SignInLooks => Set<SignInLookRecord>();
+    public DbSet<GuardSiteKey> SiteKeys => Set<GuardSiteKey>();
     public DbSet<PermissionStamp> PermissionStamps => Set<PermissionStamp>();
     public DbSet<AccountEmail> AccountEmails => Set<AccountEmail>();
     public DbSet<AccountMergeRecord> Merges => Set<AccountMergeRecord>();
@@ -242,6 +243,14 @@ public class GuardDbContext(DbContextOptions<GuardDbContext> options) : AbpDbCon
             b.ToTable("permission_stamp");
             b.Property(x => x.Id).ValueGeneratedNever();
             b.HasData(new PermissionStamp { Id = PermissionStamp.RowId, Version = 0 });
+        });
+
+        builder.Entity<GuardSiteKey>(b =>
+        {
+            b.ToTable("site_keys");
+            b.HasKey(x => x.Name);
+            b.Property(x => x.Name).HasMaxLength(64);
+            b.Property(x => x.Protected).IsRequired();
         });
 
         builder.Entity<SignInLookRecord>(b =>

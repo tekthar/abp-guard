@@ -23,7 +23,8 @@ instead of writing its own security. Nothing in it assumes one product: every na
 - **Two-factor sign-in:** passkeys (WebAuthn), authenticator apps (TOTP), recovery codes and codes sent by email or a
   host's own channels, with Off, Optional, Required or Strong per group, and a rule the server's operator may turn on that
   every site admin has a passkey or an authenticator app.
-- **Self-service:** sign-up with a confirmed email, and password reset.
+- **Self-service:** sign-up with a confirmed email, and password reset. Sign-up may ask Guard's own proof of work
+  instead of a third party's CAPTCHA (0.17.0, `ProofOfWork:SignUp`, [docs/proof-of-work.md](docs/proof-of-work.md)).
 - **The sign-in page's look** (0.16.0): a layout, an image and a logo, words by language and colours, set by site
   admins and read by anyone ([docs/sign-in-look.md](docs/sign-in-look.md)).
 - **People actions** (0.9.0): deactivating someone who left, deleting an account nobody used yet, an admin's link to
@@ -179,7 +180,7 @@ names or their whole address, never an address in return, 60 searches a minute e
 server needs the same certificate with its private key.
 
 A host can replace each of Guard's seams with its own service: `IGuardMessenger`, `IGuardLocks`, `IGuardRateLimits`,
-`IGuardEventSink`, `IGuardBroadcast`, `IGuardSiteDefaults`, `ISignUpChallenges`, `ITokenRestrictions`,
+`IGuardEventSink`, `IGuardBroadcast`, `IGuardSiteDefaults`, `ISignUpChallenges`, `IGuardSiteKeys`, `ITokenRestrictions`,
 `ISecurityFeedSender` and `IStepUpTokenPolicy` (which personal access tokens may pass a step-up mark, by its category; none
 by default). Otherwise Guard uses its defaults. ABP registers a class under an interface only when the class's name
 ends with the interface's (`MarketplaceStepUpTokenPolicy` for `IStepUpTokenPolicy`); one named otherwise needs

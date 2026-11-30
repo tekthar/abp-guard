@@ -444,6 +444,24 @@ namespace AbpGuard.Data.Migrations
                     b.ToTable("memberships", "guard");
                 });
 
+            modelBuilder.Entity("AbpGuard.Domain.GuardSiteKey", b =>
+                {
+                    b.Property<string>("Name")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Protected")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Name");
+
+                    b.ToTable("site_keys", "guard");
+                });
+
             modelBuilder.Entity("AbpGuard.Domain.LegalHold", b =>
                 {
                     b.Property<Guid>("Id")
