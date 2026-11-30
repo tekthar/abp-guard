@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using AbpGuard.Domain;
 using AbpGuard.Services;
 using AbpGuard.Acting;
@@ -77,8 +78,9 @@ public class AuthorizationController(OAuthApps apps, GuardDb guardDb, IOptions<G
         {
             return request.HasPromptValue(PromptValues.None)
                 ? Refuse(Errors.ConsentRequired, "The person hasn't allowed this app yet.")
-                // The consent page is a path of this site (GuardPageOptions); the request only adds its encoded query.
-                : LocalRedirect(options.Value.Pages.Consent + query);
+                // The consent page is a path of this site (GuardPageOptions), its {lang} the person's language; the request only
+                // adds its encoded query.
+                : LocalRedirect(GuardPageOptions.Link("", options.Value.Pages.Consent, ConsentLanguage()) + query);
         }
 
         if (decision != "allow")
@@ -93,6 +95,19 @@ public class AuthorizationController(OAuthApps apps, GuardDb guardDb, IOptions<G
         ImmutableArray<string> scopes = OAuthAgents.GrantedScopes(options.Value.ApiScope, request.HasScope(Scopes.OfflineAccess));
         string authorizationId = await apps.AllowAsync(accountId, request.ClientId!, access, scopes, cancellationToken);
         return SignIn(AppPrincipals.For(account, authorizationId, access, scopes, WebSessionHandler.Wire(HttpContext)), OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
+    }
+
+    /// <summary>
+    /// The consent page's language: the web's language cookie, else the request's, when the site has it; else the site's first.
+    /// </summary>
+    private string ConsentLanguage()
+    {
+        List<string> languages = options.Value.Site.Languages;
+        string? Known(string? language) => language is { Length: > 0 } ? languages.FirstOrDefault(l => string.Equals(l, language, StringComparison.OrdinalIgnoreCase)) : null;
+        return Known(Request.Cookies[WebSessionHandler.Names(HttpContext).Language])
+            ?? Known(HttpContext.RequestServices.GetRequiredService<IGuardSiteDefaults>().RequestLanguage)
+            ?? Known(System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName)
+            ?? languages.FirstOrDefault() ?? "en";
     }
 
     private ForbidResult Refuse(string error, string description) =>

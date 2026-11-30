@@ -633,6 +633,20 @@ public sealed partial class SecurityTests : IAsyncLifetime
             + "&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256&state=s");
         Assert.Equal(HttpStatusCode.Redirect, asked.StatusCode);
         Assert.StartsWith("/oauth/consent?", asked.Headers.Location!.OriginalString, StringComparison.Ordinal);
+
+        // A consent page in the request's language: its {lang} filled in, as a mailed link's is.
+        GuardPageOptions pages = _factory!.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<GuardOptions>>().Value.Pages;
+        string consent = pages.Consent;
+        pages.Consent = "/{lang}/oauth/consent";
+        try
+        {
+            HttpResponseMessage localized = await admin.Http.GetAsync(asked.RequestMessage!.RequestUri!.PathAndQuery);
+            Assert.StartsWith("/en/oauth/consent?client_id=", localized.Headers.Location!.OriginalString, StringComparison.Ordinal);
+        }
+        finally
+        {
+            pages.Consent = consent;
+        }
     }
 
     /// <summary>The host's phone app, public with the password grant, as a host registers it; and an access token from it for the admin.</summary>
