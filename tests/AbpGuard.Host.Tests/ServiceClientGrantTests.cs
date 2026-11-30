@@ -3,6 +3,9 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using AbpGuard.Services;
@@ -108,27 +111,34 @@ public sealed partial class GuardAloneTests
         AccountInfo robot = await accounts.CreateAsync(new ServiceAccountInput("limit-robot"));
         NewServiceClientSecret made = await clients.CreateAsync(new ServiceClientInput(robot.Id, "acme site HQ") { Access = "write" });
 
-        // Wrong secrets lock the client: then even the right one is refused, until an admin unlocks it.
-        options.ServiceClients.Lockout.Attempts = 3;
-        try
+        // Wrong secrets lock only the address they came from (review, 30 Nov): the client ID isn't secret, so a client-wide lock
+        // would let anyone keep the real server out. Address A is locked, even with the right secret; B, with it, is served.
+        await using (WebApplicationFactory<Program> addressed = _factory.WithWebHostBuilder(host =>
+            host.ConfigureServices(s => s.AddTransient<IStartupFilter, GrantAddresses>())))
         {
+            addressed.Services.GetRequiredService<IOptions<GuardOptions>>().Value.ServiceClients.Lockout.Attempts = 3;
+            HttpClient fromA = Addressed(addressed, "203.0.113.7");
+            HttpClient fromB = Addressed(addressed, "198.51.100.9");
             for (int i = 0; i < 3; i++)
             {
-                await ClientTokenAsync(made.Client.ClientId, "gss_wrong" + i);
+                Assert.Equal("invalid_client", (await ClientTokenAsync(made.Client.ClientId, "gss_wrong" + i, via: fromA)).Body.GetProperty("error").GetString());
             }
 
-            Assert.NotNull((await clients.FindAsync(made.Client.ClientId))!.LockedUntil);
-            Assert.Equal("invalid_client", (await ClientTokenAsync(made.Client.ClientId, made.Secret)).Body.GetProperty("error").GetString());
-            await clients.UnlockAsync(made.Client.Id);
-            Assert.Equal(HttpStatusCode.OK, (await ClientTokenAsync(made.Client.ClientId, made.Secret)).Status);
-        }
-        finally
-        {
-            options.ServiceClients.Lockout.Attempts = 10;
+            Assert.Equal("invalid_client", (await ClientTokenAsync(made.Client.ClientId, made.Secret, via: fromA)).Body.GetProperty("error").GetString());
+            Assert.Equal(HttpStatusCode.OK, (await ClientTokenAsync(made.Client.ClientId, made.Secret, via: fromB)).Status);
+            Assert.Null((await clients.FindAsync(made.Client.ClientId))!.LockedUntil);
+            Assert.Contains("203.0.113.7", await SqlAsync(
+                "SELECT \"Detail\" FROM guard.security_events WHERE \"Type\" = 'service-client.locked' AND \"TargetName\" = 'limit-robot'"));
         }
 
+        // A deliberate lock, an admin's or the host's, keeps every address out until it's unlocked.
+        await SqlAsync($"UPDATE guard.service_clients SET \"LockedUntil\" = now() + interval '1 hour' WHERE \"Id\" = '{made.Client.Id}'");
+        Assert.Equal("invalid_client", (await ClientTokenAsync(made.Client.ClientId, made.Secret)).Body.GetProperty("error").GetString());
+        await clients.UnlockAsync(made.Client.Id);
+        Assert.Equal(HttpStatusCode.OK, (await ClientTokenAsync(made.Client.ClientId, made.Secret)).Status);
+
         // The rate limit counts the client's tokens of the last hour, on every server: past it, refused, and audited once.
-        options.ServiceClients.TokensPerHour = 2;
+        options.ServiceClients.TokensPerHour = 3;
         try
         {
             Assert.Equal(HttpStatusCode.OK, (await ClientTokenAsync(made.Client.ClientId, made.Secret)).Status);
@@ -238,7 +248,7 @@ public sealed partial class GuardAloneTests
     }
 
     /// <summary>The client credentials grant, with the secret in the form or in HTTP Basic: the status and the answer.</summary>
-    private async Task<(HttpStatusCode Status, JsonElement Body)> ClientTokenAsync(string clientId, string secret, bool basic = false)
+    private async Task<(HttpStatusCode Status, JsonElement Body)> ClientTokenAsync(string clientId, string secret, bool basic = false, HttpClient? via = null)
     {
         Dictionary<string, string> form = new() { ["grant_type"] = "client_credentials" };
         using HttpRequestMessage request = new(HttpMethod.Post, "/connect/token");
@@ -254,9 +264,36 @@ public sealed partial class GuardAloneTests
         }
 
         request.Content = new FormUrlEncodedContent(form);
-        HttpResponseMessage response = await Client().SendAsync(request);
+        HttpResponseMessage response = await (via ?? Client()).SendAsync(request);
         string body = await response.Content.ReadAsStringAsync();
         return (response.StatusCode, JsonDocument.Parse(body).RootElement.Clone());
+    }
+
+    private const string TestIpHeader = "X-Test-Client-Ip";
+
+    private static HttpClient Addressed(WebApplicationFactory<Program> factory, string ip)
+    {
+        HttpClient client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false, AllowAutoRedirect = false });
+        client.DefaultRequestHeaders.Add(TestIpHeader, ip);
+        return client;
+    }
+
+    /// <summary>Gives each request the client address its test header names, ahead of the host's own middleware.</summary>
+    private sealed class GrantAddresses : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use((context, rest) =>
+            {
+                if (context.Request.Headers.TryGetValue(TestIpHeader, out Microsoft.Extensions.Primitives.StringValues ip))
+                {
+                    context.Connection.RemoteIpAddress = IPAddress.Parse(ip.ToString());
+                }
+
+                return rest(context);
+            });
+            next(app);
+        };
     }
 
     private async Task<HttpResponseMessage> BearerGetAsync(string token, string url)

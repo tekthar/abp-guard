@@ -1277,12 +1277,6 @@ namespace AbpGuard.Data.Migrations
                     b.Property<Guid>("CreatedBy")
                         .HasColumnType("uuid");
 
-                    b.Property<int>("FailedCount")
-                        .HasColumnType("integer");
-
-                    b.Property<DateTime?>("FailedSince")
-                        .HasColumnType("timestamp with time zone");
-
                     b.Property<DateTime?>("LastUsedAt")
                         .HasColumnType("timestamp with time zone");
 

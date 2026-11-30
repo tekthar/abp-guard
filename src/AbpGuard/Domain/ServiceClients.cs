@@ -82,8 +82,11 @@ public class ServiceClient : Entity<Guid>
     /// <summary>The last addresses tokens were taken from, newest first, at most <see cref="RecentAddressCount"/>.</summary>
     public List<string> RecentAddresses { get; private set; } = [];
 
-    public int FailedCount { get; private set; }
-    public DateTime? FailedSince { get; private set; }
+    /// <summary>
+    /// A deliberate lock, an admin's or the host's: no address gets a token until then. Wrong secrets don't set it. They
+    /// lock only the address they came from (ServiceClientGrant), as the client ID isn't secret and anyone could otherwise
+    /// keep the real server out.
+    /// </summary>
     public DateTime? LockedUntil { get; private set; }
 
     /// <summary>Whether the previous secret still works.</summary>
@@ -109,11 +112,11 @@ public class ServiceClient : Entity<Guid>
         return had;
     }
 
-    /// <summary>Clears a lockout and the wrong secrets counted toward it. False when it wasn't locked.</summary>
+    /// <summary>Clears a deliberate lock. False when it wasn't locked.</summary>
     public bool Unlock(DateTime now)
     {
         bool was = IsLocked(now);
-        (FailedCount, FailedSince, LockedUntil) = (0, null, null);
+        LockedUntil = null;
         return was;
     }
 

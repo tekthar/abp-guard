@@ -104,7 +104,9 @@ a wrong secret:**
 - The grant is enabled (`client_credentials` in the server's grant types) only while the feature is on, as the code flow
   already is for apps. That's read when the site starts, so **a site that turns service clients on restarts** before
   the token endpoint and the discovery document take the grant. The token endpoint and the token check also read the
-  switch on each request, so turning it off stops clients at once, restart or not.
+  switch on each request, so turning it off stops clients at once, restart or not. While the grant isn't listed, the
+  discovery document (`/.well-known/openid-configuration`) doesn't name `client_credentials`, so a client that reads
+  it doesn't try.
 - **Apps switched off don't stop service clients.** The validation handler that refuses tokens carrying `TokenClaim`
   while `Features.OAuthApps` is off would otherwise refuse every client token too. It skips tokens whose `amr` is
   `client`, and the service-client check below stops those instead. A test runs with apps off and clients on.
@@ -143,12 +145,20 @@ a wrong secret:**
   survivor, as the other `*By` columns do (so hosts' account-column tests stay green).
 - **Deleting an account.** 0.9.0's delete already refuses service accounts. `created_by` follows the account-deletion
   order with the other admin-made records.
-- **Lockout is per client, never per account.** 10 wrong secrets in 15 minutes lock the client for 15 minutes
-  (`Guard:ServiceClients:Lockout`). It's audited, and an admin may unlock it sooner. An unknown client ID counts against
-  the caller's address, as a wrong password does.
-  - Several servers share one client, so each counter changes in one atomic update with its condition in the `WHERE`
-    (`ExecuteUpdate`), never read-modify-write. Two wrong secrets at once count as two. This covers `failed_count`,
-    `failed_since` and `locked_until`, and `last_used_*` (written only when over a minute old).
+- **Lockout is per client and address, never per client alone** (review, 30 Nov). A client ID isn't secret, so a
+  client-wide lock would let anyone keep the real server out by sending wrong secrets.
+  - 10 wrong secrets in 15 minutes from one address lock that address out of the client for 15 minutes
+    (`Guard:ServiceClients:Lockout`). Other addresses, the real server's among them, go on getting tokens. The lock is
+    audited with the address.
+  - Every wrong secret also counts against the address in the sign-in limits, as a wrong password does. An address
+    over that limit is refused before any lookup, so a guesser is stopped whichever client it tries. An unknown client
+    ID counts the same way.
+  - With 256-bit secrets, neither limit is what protects the secret; they keep a guesser's traffic down.
+  - The counters are the site's rate limits (`IGuardRateLimits`), shared by every server. An address lock ends on its
+    own; an admin's unlock clears only a deliberate lock.
+  - `locked_until` on the row is a deliberate lock, an admin's or the host's, that keeps every address out.
+  - `last_used_*` changes in one conditional update (`ExecuteUpdate`), written only when over a minute old, never
+    read-modify-write.
 
 ## For the host: `IServiceClients` (AbpGuard.Contracts)
 
@@ -229,7 +239,8 @@ One table, `guard.service_clients`, in Guard's own context (migration `ServiceCl
 - `access`, `resource_ids` (uuid[]) and `tools` (text[]), as personal tokens keep them;
 - `created_at`, `created_by`;
 - `last_used_at`, `last_used_from` and `recent_addresses` (text[], the last 5);
-- `failed_count`, `failed_since` and `locked_until`.
+- `locked_until`, a deliberate lock. Wrong secrets are counted in the site's rate limits, per address, not on the row
+  (step 2's review dropped `failed_count` and `failed_since` in the migration `ServiceClientAddressLocks`).
 
 Columns are named as Guard's other tables' are (`AccountId`, `SecretHash`, …). A unique index on `("AccountId",
 lower("Name"))` holds a name unique within its account when two servers make one at once.
@@ -240,9 +251,10 @@ address used is the client server's, not a person's.
 ## As built (step 2, 30 Nov)
 
 - **The secret check** is `ServiceClientApplicationManager` (OpenIddict's application manager, replaced). For an
-  application marked `service-client` it asks `ServiceClientGrant`. An application with no row is refused, as are a
-  locked client and the switch off. A wrong secret counts toward the lockout in one conditional update, and only the
-  update that locks it audits.
+  application marked `service-client` it asks `ServiceClientGrant`. It refuses an application with no row, a
+  deliberately locked client, an address locked out of the client, and the switch off. A wrong secret counts against
+  its address: in the sign-in limits, and toward that address's lock on the client. Only the server that takes the
+  lock audits it.
 - **An unknown client ID** is refused by a handler before OpenIddict's `ValidateClientId`, with the same error and
   description as a wrong secret (OpenIddict words the two differently). It counts against the caller's address in the
   sign-in limiter, and an address over that limit is refused before any lookup.
@@ -252,6 +264,8 @@ address used is the client server's, not a person's.
 - **The audit** has five new types: `service-client.first-token`, `.previous-secret-used`, `.new-address`, `.locked`,
   `.rate-limited`.
   - The first token after a new secret is caught by its own update, `LastUsedAt` before `SecretMadeAt`.
+    Its detail says which secret took it (`"secret": "previous"` or `"current"`): during an overlap that's often still
+    the old one, which then also logs `previous-secret-used`.
   - A first token doesn't also log a new address.
 - **The token check** shares the apps-off handler (`ValidateAccessToken + 1_000`): one handler, so no client token
   falls between them. It refuses a client token when the switch is off, its row is gone or locked, its account isn't

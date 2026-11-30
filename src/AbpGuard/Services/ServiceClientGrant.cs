@@ -16,16 +16,16 @@ namespace AbpGuard.Services;
 /// A service client at the token endpoint (docs/service-clients.md, "The grant"). Two halves, one request:
 /// <list type="bullet">
 /// <item>the secret check, from the application manager's (<see cref="ServiceClientApplicationManager"/>): the feature
-/// on, a row for the application, not locked, the current secret or the previous one within its overlap; a wrong
-/// secret counts toward the client's lockout;</item>
+/// on, a row for the application, not locked (by an admin, or for this address), the current secret or the previous one
+/// within its overlap; a wrong secret counts against the address it came from;</item>
 /// <item>the token, from the token endpoint once OpenIddict has authenticated the client: an active service account,
 /// the rate limit, the claims, what goes in the security log and what only stamps the row.</item>
 /// </list>
-/// Scoped, so the second half knows which secret the first matched. Counters change in one conditional update each,
-/// never read-modify-write: several servers share a client.
+/// Scoped, so the second half knows which secret the first matched. What counts is shared by every server (the site's
+/// rate limits, conditional updates of the row), never read-modify-write: several servers share a client.
 /// </summary>
-public class ServiceClientGrant(GuardDb guardDb, OidcDbContext oidc, SecurityLog audit, IGuardRateLimits limits, IOptions<GuardOptions> options,
-    IOptions<GuardNames> names) : IScopedDependency
+public class ServiceClientGrant(GuardDb guardDb, OidcDbContext oidc, SecurityLog audit, IGuardRateLimits limits, LoginRateLimiter signIns,
+    Microsoft.AspNetCore.Http.IHttpContextAccessor http, IOptions<GuardOptions> options, IOptions<GuardNames> names) : IScopedDependency
 {
     /// <summary>What a service client's token says of how it was had: by a client's secret, never a person.</summary>
     public const string ClientMethod = "client";
@@ -45,8 +45,8 @@ public class ServiceClientGrant(GuardDb guardDb, OidcDbContext oidc, SecurityLog
 
     /// <summary>
     /// Checks a secret given for a service client's application. False for a client switched off, deleted (an
-    /// application with no row), locked, or a wrong secret, which counts toward its lockout. Nothing in the answer
-    /// tells which.
+    /// application with no row), deliberately locked, an address locked out of it, or a wrong secret. Nothing in the
+    /// answer tells which.
     /// </summary>
     public async Task<bool> CheckSecretAsync(string applicationId, string secret, CancellationToken cancellationToken = default)
     {
@@ -56,6 +56,7 @@ public class ServiceClientGrant(GuardDb guardDb, OidcDbContext oidc, SecurityLog
         }
 
         DateTime now = DateTime.UtcNow;
+        string? ip = http.HttpContext?.Connection.RemoteIpAddress?.ToString();
         ServiceClient? client = await guardDb.RunAsync(db => db.ServiceClients.AsNoTracking().FirstOrDefaultAsync(c => c.ApplicationId == application, cancellationToken),
             cancellationToken: cancellationToken);
         if (client is null || client.IsLocked(now))
@@ -63,47 +64,45 @@ public class ServiceClientGrant(GuardDb guardDb, OidcDbContext oidc, SecurityLog
             return false;
         }
 
-        SecretMatch match = client.Match(PersonalTokens.Hash(secret), now);
-        if (match == SecretMatch.None)
+        GuardServiceClientLockout lockout = options.Value.ServiceClients.Lockout;
+        if (await limits.CountAsync(LockKey(client, ip), TimeSpan.FromMinutes(lockout.Minutes), cancellationToken) > 0)
         {
-            await CountFailureAsync(client, now, cancellationToken);
             return false;
         }
 
-        if (client.FailedCount > 0)
+        SecretMatch match = client.Match(PersonalTokens.Hash(secret), now);
+        if (match == SecretMatch.None)
         {
-            await guardDb.RunAsync(db => db.ServiceClients.Where(c => c.Id == client.Id && c.FailedCount > 0)
-                .ExecuteUpdateAsync(s => s.SetProperty(c => c.FailedCount, 0).SetProperty(c => c.FailedSince, (DateTime?)null), cancellationToken),
-                requiresNew: true, cancellationToken);
+            await CountFailureAsync(client, ip, now, cancellationToken);
+            return false;
         }
 
+        await limits.ResetAsync(FailKey(client, ip), cancellationToken);
         _matched = (client.Id, match);
         return true;
     }
 
     /// <summary>
-    /// A wrong secret: counted in this window (a new one starts when the last is over), and the client locked when it
-    /// reaches the limit. Only the update that locks it audits, so servers that count at once log one lockout.
+    /// A wrong secret. The client ID isn't secret, so a client-wide lock would let anyone keep the real server out:
+    /// it counts against the address it came from instead, in the sign-in limits (whose block, checked before any lookup,
+    /// stops a guesser) and toward that address's lock on this client. Only the server that takes the lock audits it.
     /// </summary>
-    private async Task CountFailureAsync(ServiceClient client, DateTime now, CancellationToken cancellationToken)
+    private async Task CountFailureAsync(ServiceClient client, string? ip, DateTime now, CancellationToken cancellationToken)
     {
+        await signIns.RecordFailureAsync(ip, cancellationToken);
         GuardServiceClientLockout lockout = options.Value.ServiceClients.Lockout;
-        DateTime windowStart = now.AddMinutes(-lockout.WindowMinutes);
-        DateTime until = now.AddMinutes(lockout.Minutes);
-        int locked = await guardDb.RunAsync(async db =>
+        await limits.AddAsync(FailKey(client, ip), cancellationToken);
+        if (await limits.CountAsync(FailKey(client, ip), TimeSpan.FromMinutes(lockout.WindowMinutes), cancellationToken) >= lockout.Attempts
+            && await limits.TryTakeAsync(LockKey(client, ip), 1, TimeSpan.FromMinutes(lockout.Minutes), cancellationToken))
         {
-            await db.ServiceClients.Where(c => c.Id == client.Id).ExecuteUpdateAsync(s => s
-                .SetProperty(c => c.FailedCount, c => c.FailedSince == null || c.FailedSince < windowStart ? 1 : c.FailedCount + 1)
-                .SetProperty(c => c.FailedSince, c => c.FailedSince == null || c.FailedSince < windowStart ? now : c.FailedSince), cancellationToken);
-            return await db.ServiceClients.Where(c => c.Id == client.Id && c.FailedCount >= lockout.Attempts && (c.LockedUntil == null || c.LockedUntil <= now))
-                .ExecuteUpdateAsync(s => s.SetProperty(c => c.LockedUntil, until).SetProperty(c => c.FailedCount, 0).SetProperty(c => c.FailedSince, (DateTime?)null),
-                    cancellationToken);
-        }, requiresNew: true, cancellationToken);
-        if (locked > 0)
-        {
-            await AuditAsync(client, SecurityAuditTypes.ServiceClientLocked, cancellationToken, ("lockedUntil", until));
+            await limits.ResetAsync(FailKey(client, ip), cancellationToken);
+            await AuditAsync(client, SecurityAuditTypes.ServiceClientLocked, cancellationToken, ("from", ip), ("lockedUntil", now.AddMinutes(lockout.Minutes)));
         }
     }
+
+    private static string FailKey(ServiceClient client, string? ip) => $"service-client-fail|{client.Id}|{ip}";
+
+    private static string LockKey(ServiceClient client, string? ip) => $"service-client-lock|{client.Id}|{ip}";
 
     /// <summary>
     /// The token for a client OpenIddict has authenticated (its secret checked above): its principal, or why not. The
@@ -166,7 +165,8 @@ public class ServiceClientGrant(GuardDb guardDb, OidcDbContext oidc, SecurityLog
             .ExecuteUpdateAsync(s => s.SetProperty(c => c.LastUsedAt, now).SetProperty(c => c.LastUsedFrom, from), cancellationToken), requiresNew: true, cancellationToken);
         if (first > 0)
         {
-            await AuditAsync(client, SecurityAuditTypes.ServiceClientFirstToken, cancellationToken, ("from", from));
+            await AuditAsync(client, SecurityAuditTypes.ServiceClientFirstToken, cancellationToken, ("from", from),
+                ("secret", _matched?.Match == SecretMatch.Previous ? "previous" : "current"));
         }
         else
         {
@@ -182,6 +182,7 @@ public class ServiceClientGrant(GuardDb guardDb, OidcDbContext oidc, SecurityLog
         if (from is not null && !client.RecentAddresses.Contains(from))
         {
             // Newest first, the last few kept. Only the update that adds it audits; a first token says where it came from already.
+            // Built from the row as read: two new addresses at once may keep only one of them, which is fine for a hint.
             List<string> recent = [from, .. client.RecentAddresses.Take(ServiceClient.RecentAddressCount - 1)];
             int added = await guardDb.RunAsync(db => db.ServiceClients.Where(c => c.Id == client.Id && !c.RecentAddresses.Contains(from))
                 .ExecuteUpdateAsync(s => s.SetProperty(c => c.RecentAddresses, recent), cancellationToken), requiresNew: true, cancellationToken);
