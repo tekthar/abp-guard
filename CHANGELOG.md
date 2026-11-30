@@ -4,6 +4,55 @@ All notable changes to AbpGuard (Toda.Guard until 0.1.0) are written here. The f
 and the packages follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html): before 1.0, a minor version may
 change the API.
 
+## [Unreleased]
+
+### Added
+
+- **Mail and an outbox in AbpNotify** (`AddNotifyMail`, opt-in; design and set-up: `docs/notify-mail.md`). The host maps
+  `mail_settings` and `mail_log` in its own context (`ConfigureNotifyMail`, `INotifyMailDbContext`) and gets:
+  - **The mail server's settings** (`MailSender`): SMTP through MailKit, a pickup folder of `.eml` files, or off;
+    `Mail:Disabled` switches SMTP off for the server. The password is kept under the host's Data Protection purpose, and
+    a new one takes the host's step-up (`INotifyMailStepUp`), refused without one. `SettingsInConfiguration` reads them
+    from `Mail:Smtp`, read-only.
+  - **The outbox** as the `INotifyMessenger`. Each recipient's copy (a person, a group through `INotifyGroups`, or an
+    address) is rendered in their language, logged, then delivered on any channel. A failed delivery is retried after
+    1, 5 and 15 minutes, 1 and 4 hours, claimed so two servers never both send it (`INotifyOutboxBroadcast` wakes the
+    others). A secret (a code or a link) is delivered once from memory, its text never kept and never retried.
+  - **A renderer** (`NotifyTemplateRenderer`) for the templates in `NotifyTemplateOptions`, until the host registers
+    its own `INotifyTemplates`. It handles `{{ a.b }}` placeholders and safe Markdown (HTML as text; links only http,
+    https and mailto), with languages falling back to the region-less one, then English.
+  - **The log**, kept `Mail:KeepDays` (180), sparing legal holds (`INotifyMailHolds`). `NotifyMailLog` lists, searches
+    and shows it.
+  - **Routes for site admins** under `api/notify/mail` (`INotifyRights`): the settings, a test message (`mail.test`,
+    in English and Arabic unless the host words its own), the log, a message, and a retry. Without `AddNotifyMail`, they
+    answer 404.
+- **`AbpNotify.Guard`**, a new package: Guard's messages through the outbox, replacing Guard's pickup-folder messenger.
+  - By email, and for a code by the person's verified channels that carry short messages.
+  - Guard's texts become templates in English and Arabic; the host's wording of a key wins, and a link or a code is a
+    secret.
+  - The log is in Guard's data map (store `notify.mail-log`, retention rule `mail-log`, 180 days), with its export,
+    erasure and a sweep that spares legal holds. The worker's own prune is then off. A host keeping its own sets
+    `NotifyGuardOptions.PersonalData = false`.
+- **The messenger's contract grew** (`AbpNotify.Contracts`, additive only):
+  - `NotifyRecipient.Group`;
+  - on `NotifyMessage`: `Language`, `TimeZone`, `Retry` (true by default), `ReplyTo`, `TagReplyTo` and `Thread`.
+
+### Upgrading
+
+- **Nothing changes until a host opts in.** Without `AddNotifyMail` (or `AbpNotifyGuardModule`), AbpNotify works as in
+  0.11.0: the application's own `INotifyMessenger` sends, and `api/notify/mail` answers 404.
+- **To opt in** (`docs/notify-mail.md`): call `AddNotifyMail`, have your context implement `INotifyMailDbContext` and call
+  `ConfigureNotifyMail` in its model, `ReplaceDbContext<INotifyMailDbContext>()`, and add a migration for `mail_settings`
+  and `mail_log` (AbpNotify ships no migrations). Register an `INotifyMailStepUp`, or a new SMTP password is refused.
+  The outbox becomes the `INotifyMessenger`; a host keeping its own messenger registers it after `AddNotifyMail`, as the
+  last registration wins.
+- **`AbpNotifyGuardModule` replaces Guard's messenger,** which wrote only to a pickup folder, and puts the message log in
+  Guard's data map (store `notify.mail-log`, retention rule `mail-log`, 180 days). An application that declares its own
+  sets `NotifyGuardOptions.PersonalData = false`.
+- **`NotifyMailOptions.PruneLog`:** the outbox's worker removes messages past `Mail:KeepDays`, sparing legal holds. It's
+  off while AbpNotify.Guard's personal data is on, so Guard's retention period is the only one. A host whose own job
+  keeps the log turns it off too.
+
 ## [0.11.0] - 2026-11-30
 
 ### Added

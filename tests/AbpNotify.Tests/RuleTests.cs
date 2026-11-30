@@ -97,11 +97,13 @@ public class RuleTests
         Assert.Equal(
         [
             "DELETE api/notify/me/channels/{channel}", "DELETE api/notify/me/devices", "DELETE api/notify/me/devices/{id:guid}", "DELETE api/notify/targets/{id:guid}",
-            "GET api/notify/channels", "GET api/notify/me/channels", "GET api/notify/me/devices", "GET api/notify/me/notices", "GET api/notify/me/notices/unread",
+            "GET api/notify/channels", "GET api/notify/mail/log", "GET api/notify/mail/log/{id:guid}", "GET api/notify/mail/settings",
+            "GET api/notify/me/channels", "GET api/notify/me/devices", "GET api/notify/me/notices", "GET api/notify/me/notices/unread",
             "GET api/notify/me/settings", "GET api/notify/settings", "GET api/notify/targets", "GET api/notify/targets/connections",
+            "POST api/notify/mail/log/{id:guid}/retry", "POST api/notify/mail/test",
             "POST api/notify/me/channels/{channel}/find", "POST api/notify/me/channels/{channel}/verify", "POST api/notify/me/notices/read",
             "POST api/notify/me/notices/{id:guid}/unread", "POST api/notify/targets",
-            "PUT api/notify/me/channels/{channel}", "PUT api/notify/me/devices", "PUT api/notify/me/settings", "PUT api/notify/settings",
+            "PUT api/notify/mail/settings", "PUT api/notify/me/channels/{channel}", "PUT api/notify/me/devices", "PUT api/notify/me/settings", "PUT api/notify/settings",
         ], routes);
     }
 

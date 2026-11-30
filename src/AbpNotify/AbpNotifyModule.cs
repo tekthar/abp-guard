@@ -3,7 +3,9 @@ using AbpConnections;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Volo.Abp;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Modularity;
 
@@ -34,6 +36,18 @@ public class AbpNotifyModule : AbpModule
         // second address to send it to.
         context.Services.AddHttpClient(new NotifyOptions().HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(30)).RefusePrivateAddresses(followRedirects: false);
         context.Services.AddHostedService<NoticeSender>();
+    }
+
+    public override void OnApplicationInitialization(ApplicationInitializationContext context)
+    {
+        // Mail kept in the database takes the application's step-up for a new password, and refuses one without it.
+        IServiceProvider services = context.ServiceProvider;
+        if (services.GetService<MailSender>() is not null && !services.GetRequiredService<IOptions<NotifyMailOptions>>().Value.SettingsInConfiguration
+            && !services.GetServices<INotifyMailStepUp>().Any())
+        {
+            services.GetRequiredService<ILogger<AbpNotifyModule>>().LogWarning(
+                "A new mail server password is refused: the application registers no step-up for it (INotifyMailStepUp).");
+        }
     }
 }
 

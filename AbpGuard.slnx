@@ -9,6 +9,7 @@
     <Project Path="src/AbpNotify.Contracts/AbpNotify.Contracts.csproj" />
     <Project Path="src/AbpNotify/AbpNotify.csproj" />
     <Project Path="src/AbpNotify.HttpApi/AbpNotify.HttpApi.csproj" />
+    <Project Path="src/AbpNotify.Guard/AbpNotify.Guard.csproj" />
   </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/AbpGuard.SampleHost/AbpGuard.SampleHost.csproj" />

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>AbpNotify: notices for an ABP app on .NET 10 and EF Core, as each person chose (now, gathered after a burst, in an hourly or daily digest, never in their quiet hours), claimed before they're sent so two servers never send one twice; an inbox read and unread; people's addresses on channels, a typed one verified with a code; phones and push through Firebase Cloud Messaging; Slack and Teams, for people and for teams' channels, posting once per event, through AbpConnections. The application renders and sends (its templates, its outbox).</Description>
+    <Description>AbpNotify: notices for an ABP app on .NET 10 and EF Core, as each person chose (now, gathered after a burst, in an hourly or daily digest, never in their quiet hours), claimed before they're sent so two servers never send one twice; an inbox read and unread; people's addresses on channels, a typed one verified with a code; phones and push through Firebase Cloud Messaging; Slack and Teams, for people and for teams' channels, posting once per event, through AbpConnections. The application renders and sends, or leaves it to AbpNotify's own mail and outbox (AddNotifyMail): SMTP or a pickup folder, templates in each person's language with safe Markdown, retries, secrets sent once and never kept, and a log kept its days, sparing legal holds.</Description>
     <PackageTags>abp;notifications;notices;digest;push;fcm;slack;teams;efcore</PackageTags>
     <!-- EF1002: the raw SQL interpolates only the tables' and columns' names, from the host's model (NotifyTable);
          every value goes as a parameter. -->
@@ -11,6 +11,13 @@
   <ItemGroup>
     <ProjectReference Include="..\AbpNotify.Contracts\AbpNotify.Contracts.csproj" />
     <ProjectReference Include="..\AbpConnections\AbpConnections.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MailKit" Version="4.16.0" />
+    <PackageReference Include="Markdig" Version="1.4.0" />
+    <!-- MailKit's MimeKit pulls Pkcs 10.0.0, under GHSA-846f-f764-76mx and GHSA-2fmv-rv2c-59x7 (fixed in 10.0.13): pinned to a fixed one. -->
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.13" />
   </ItemGroup>
 
   <ItemGroup>

@@ -41,12 +41,15 @@ public sealed class NotifyApp : IAsyncDisposable
     /// <summary>One round of the sender, as each server's does every second.</summary>
     public Task RoundAsync() => ActivatorUtilities.CreateInstance<NoticeSender>(Services).RoundAsync(default);
 
-    public static async Task<NotifyApp> StartAsync(Dictionary<string, string?>? settings = null)
+    public static Task<NotifyApp> StartAsync(Dictionary<string, string?>? settings = null) => StartAsync<NotifyHost>(settings);
+
+    /// <summary>The application as <typeparamref name="THost"/> puts it together: <see cref="MailHost"/> adds mail.</summary>
+    public static async Task<NotifyApp> StartAsync<THost>(Dictionary<string, string?>? settings = null) where THost : AbpModule
     {
         string database = "abp_notify_" + Guid.NewGuid().ToString("N")[..12];
         Dictionary<string, string?> all = new(settings ?? []) { ["ConnectionStrings:Default"] = $"{Server};Database={database}" };
         IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(all).Build();
-        IAbpApplicationWithInternalServiceProvider app = await AbpApplicationFactory.CreateAsync<NotifyHost>(o =>
+        IAbpApplicationWithInternalServiceProvider app = await AbpApplicationFactory.CreateAsync<THost>(o =>
         {
             o.UseAutofac();
             o.Services.ReplaceConfiguration(configuration);
@@ -78,7 +81,7 @@ public sealed class NotifyApp : IAsyncDisposable
 }
 
 [ConnectionStringName("Default")]
-public sealed class HostDb(DbContextOptions<HostDb> options) : AbpDbContext<HostDb>(options), IConnectionsDbContext, INotifyDbContext
+public sealed class HostDb(DbContextOptions<HostDb> options) : AbpDbContext<HostDb>(options), IConnectionsDbContext, INotifyDbContext, INotifyMailDbContext
 {
     public DbSet<Connection> Connections => Set<Connection>();
     public DbSet<ConnectionAccount> ConnectionAccounts => Set<ConnectionAccount>();
@@ -89,12 +92,15 @@ public sealed class HostDb(DbContextOptions<HostDb> options) : AbpDbContext<Host
     public DbSet<ChannelTarget> ChannelTargets => Set<ChannelTarget>();
     public DbSet<ChannelPost> ChannelPosts => Set<ChannelPost>();
     public DbSet<PersonDevice> Devices => Set<PersonDevice>();
+    public DbSet<MailSettings> MailSettings => Set<MailSettings>();
+    public DbSet<MailLogEntry> MailLog => Set<MailLogEntry>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
         builder.ConfigureConnections("outside");
         builder.ConfigureNotify("told", new NotifyColumns("ProjectId", "RecordId", "RecordKey"));
+        builder.ConfigureNotifyMail("told", new NotifyColumns("ProjectId", "RecordId", "RecordKey"));
     }
 }
 
@@ -107,6 +113,7 @@ public sealed class NotifyHost : AbpModule
         {
             options.ReplaceDbContext<IConnectionsDbContext>();
             options.ReplaceDbContext<INotifyDbContext>();
+            options.ReplaceDbContext<INotifyMailDbContext>();
         });
         Configure<AbpDbContextOptions>(options => options.UseNpgsql());
         context.Services.AddDataProtection().UseEphemeralDataProtectionProvider();

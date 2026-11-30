@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>AbpNotify.HttpApi: notices over HTTP under api/notify. Each person's inbox and choices, their addresses on channels and their phones; for admins, the site's sending settings, the channels and teams' channels. Who may manage them is the application's (INotifyRights): site admins and the site's by default.</Description>
+    <Description>AbpNotify.HttpApi: notices over HTTP under api/notify. Each person's inbox and choices, their addresses on channels and their phones; for admins, the site's sending settings, the channels and teams' channels, and with AbpNotify's mail, the mail server, a test message and the message log. Who may manage them is the application's (INotifyRights): site admins and the site's by default.</Description>
     <PackageTags>abp;notifications;notices;api</PackageTags>
   </PropertyGroup>
 

@@ -16,11 +16,14 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <!-- AbpNotify.Guard brings Guard: restore then prunes the copies ASP.NET Core provides (see the README). -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\AbpNotify\AbpNotify.csproj" />
     <ProjectReference Include="..\..\src\AbpNotify.HttpApi\AbpNotify.HttpApi.csproj" />
+    <ProjectReference Include="..\..\src\AbpNotify.Guard\AbpNotify.Guard.csproj" />
   </ItemGroup>
 
 </Project>

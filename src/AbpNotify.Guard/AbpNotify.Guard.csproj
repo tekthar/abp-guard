@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>AbpNotify.Guard: AbpGuard's mail (sign-up, password reset, codes, alerts) through AbpNotify's outbox, to email and the person's other channels, with Guard's texts as templates in English and Arabic. A link or a code is a secret: sent once, never kept or tried again. Declares the message log in Guard's data map, with its export, erasure and retention, unless the application keeps its own.</Description>
+    <PackageTags>abp;notifications;mail;guard;accounts;privacy</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\AbpNotify\AbpNotify.csproj" />
+    <ProjectReference Include="..\AbpGuard\AbpGuard.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AbpNotify.Tests" />
+  </ItemGroup>
+
+</Project>

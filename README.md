@@ -39,7 +39,9 @@ instead of writing its own security. Nothing in it assumes one product: every na
 - **Notices** (`AbpNotify`, since 0.10.0): each person hears of each event as they chose (now, gathered after a burst,
   in an hourly or daily digest, never in their quiet hours), by mail or a channel of theirs, with an inbox; addresses on
   channels verified with a code; phones and push through Firebase Cloud Messaging; Slack and Teams for people and for
-  teams' channels. The application renders and sends; a plugin adds a channel with `AbpNotify.Contracts` alone.
+  teams' channels. The application renders and sends, or, since 0.12.0, leaves it to AbpNotify's outbox: mail by SMTP
+  or a pickup folder, templates in each person's language, retries, and a log (`AbpNotify.Guard` sends Guard's mail
+  through it). A plugin adds a channel with `AbpNotify.Contracts` alone.
 
 Guard keeps its tables in the `guard` schema of the host's database, or in a database of its own.
 
@@ -56,8 +58,9 @@ On [nuget.org](https://www.nuget.org/packages?q=AbpGuard):
 | `AbpConnections` | Connections to outside systems (since 0.8.0): the tables' model for the host's own context, `ConnectionManager`, the kinds' interfaces, and the outbound guard. |
 | `AbpConnections.HttpApi` | Connections over HTTP under `api/connections` (since 0.8.0); `AbpConnectionsHttpApiModule` brings `AbpConnectionsModule`. |
 | `AbpNotify.Contracts` | The channel contract and the messenger (since 0.10.0), for whoever adds a channel, a plugin among them. Nothing but .NET. |
-| `AbpNotify` | Notices (since 0.10.0), on AbpConnections: the tables' model for the host's own context, the store, the sender, people's addresses, phones and push, Slack and Teams. |
+| `AbpNotify` | Notices (since 0.10.0), on AbpConnections: the tables' model for the host's own context, the store, the sender, people's addresses, phones and push, Slack and Teams. Since 0.12.0, mail, the outbox, templates and the log (`AddNotifyMail`). |
 | `AbpNotify.HttpApi` | Notices over HTTP under `api/notify` (since 0.10.0); `AbpNotifyHttpApiModule` brings `AbpNotifyModule`. |
+| `AbpNotify.Guard` | Guard's mail through AbpNotify's outbox (since 0.12.0): Guard's texts as templates, codes on the person's channels, the log in Guard's data map. |
 
 Guard runs on ASP.NET Core. A project that references these packages, a class library or a test project among them,
 should be a web project (`Microsoft.NET.Sdk.Web`) or name the framework: `<FrameworkReference
@@ -261,9 +264,14 @@ public class MyDbContext(DbContextOptions<MyDbContext> options) : AbpDbContext<M
 ## Notices
 
 `AbpNotify` tells people of what happens in an application, as each of them chose, and keeps what it told them in an
-inbox. It sends nothing itself: the application renders each message from its own templates, in the person's language,
-and sends and logs it. AbpNotify decides when and how, and to whom. It needs AbpConnections (Slack, Teams and push
-connect through it), not the rest of Guard.
+inbox. By default it sends nothing itself: the application renders each message from its own templates, in the person's
+language, and sends and logs it. AbpNotify decides when and how, and to whom. It needs AbpConnections (Slack, Teams and
+push connect through it), not the rest of Guard.
+
+Since 0.12.0 the application may leave the sending to AbpNotify instead (`AddNotifyMail`): the mail server's settings,
+an outbox that renders, logs, delivers and retries, a renderer for the templates it registers, and the log for site
+admins (`api/notify/mail`). `AbpNotify.Guard` sends Guard's own mail through it. See [Mail and the
+outbox](docs/notify-mail.md).
 
 ```csharp
 [DependsOn(typeof(AbpNotifyHttpApiModule))]   // or AbpNotifyModule, for the services without the API
