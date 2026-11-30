@@ -58,12 +58,36 @@ public class ServiceClientManager(GuardDb guardDb, SecurityLog audit, IGuardEven
             }, requiresNew: true, cancellationToken, isTransactional: true);
             return new NewServiceClientSecret(Info(client), secret);
         }
+        catch (Exception e) when (NameIndexRefused(e))
+        {
+            // Two made with the same name at once both passed the check above; the index refused the second.
+            await applications.DeleteAsync(app, CancellationToken.None);
+            throw NameTaken(account, name);
+        }
         catch
         {
             await applications.DeleteAsync(app, CancellationToken.None);
             throw;
         }
     }
+
+    private const string NameIndex = "IX_service_clients_AccountId_lower_Name";
+
+    private static bool NameIndexRefused(Exception e)
+    {
+        for (Exception? inner = e; inner is not null; inner = inner.InnerException)
+        {
+            if (inner is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation, ConstraintName: NameIndex })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static UserFriendlyException NameTaken(Account account, string name) =>
+        new($"{account.Username} already has a client called {name}.", GuardErrorCodes.Conflict);
 
     public Task<IReadOnlyList<ServiceClientInfo>> ListAsync(Guid accountId, CancellationToken cancellationToken = default) =>
         guardDb.RunAsync<IReadOnlyList<ServiceClientInfo>>(async db =>
@@ -88,6 +112,8 @@ public class ServiceClientManager(GuardDb guardDb, SecurityLog audit, IGuardEven
         string secret = NewSecret();
         ServiceClient client = await ChangeAsync(clientId, (db, client, account) =>
         {
+            // As making one: no secret for an account that can't take tokens (deactivated, merged or erased).
+            EnsureHolds(account);
             DateTime now = DateTime.UtcNow;
             bool ended = client.HasPreviousSecret(now);
             client.ReplaceSecret(PersonalTokens.Hash(secret), Shown(secret), keep, now);
@@ -192,18 +218,23 @@ public class ServiceClientManager(GuardDb guardDb, SecurityLog audit, IGuardEven
     {
         Account account = await db.Accounts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == accountId && a.IsService, cancellationToken)
             ?? throw new EntityNotFoundException(typeof(Account), accountId);
+        EnsureHolds(account);
+        return account;
+    }, cancellationToken: cancellationToken);
+
+    /// <summary>Refused unless the account may hold credentials now: not an agent's, active, not merged or erased.</summary>
+    private static void EnsureHolds(Account account)
+    {
         if (account.IsAgent)
         {
             throw new UserFriendlyException($"{account.Username} is an agent's account, which holds no credentials.");
         }
 
-        if (account.Status != AccountStatus.Active || account.MergedIntoId is not null)
+        if (account.Status != AccountStatus.Active || account.MergedIntoId is not null || account.ErasedAt is not null)
         {
-            throw new UserFriendlyException($"{account.Username} isn't active, so it can't have clients.");
+            throw new UserFriendlyException($"{account.Username} isn't active, so it can't have clients or new secrets.");
         }
-
-        return account;
-    }, cancellationToken: cancellationToken);
+    }
 
     /// <summary>A name the account's clients don't use yet (ignoring case), and a place left under the site's limit.</summary>
     private async Task EnsureRoomAsync(Data.GuardDbContext db, Account account, string name, CancellationToken cancellationToken)
@@ -212,9 +243,11 @@ public class ServiceClientManager(GuardDb guardDb, SecurityLog audit, IGuardEven
         List<string> taken = await db.ServiceClients.AsNoTracking().Where(c => c.AccountId == account.Id).Select(c => c.Name).ToListAsync(cancellationToken);
         if (taken.Any(t => t.ToLowerInvariant() == lower))
         {
-            throw new UserFriendlyException($"{account.Username} already has a client called {name}.", GuardErrorCodes.Conflict);
+            throw NameTaken(account, name);
         }
 
+        // Two made at once may both see the last place free, so an account can end one over the limit. That's accepted:
+        // the limit bounds what an account collects, it isn't a security boundary, and the name index holds names.
         int most = options.Value.ServiceClients.PerAccount;
         if (taken.Count >= most)
         {

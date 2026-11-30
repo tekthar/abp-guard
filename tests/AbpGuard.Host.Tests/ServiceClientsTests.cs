@@ -125,6 +125,31 @@ public sealed partial class GuardAloneTests
         Assert.Equal("service-client.created,service-client.created,service-client.secret,service-client.secret,service-client.previous-secret-ended,"
             + "service-client.secret,service-client.deleted", await audit.ExecuteScalarAsync());
 
+        // Two made with the same name at once: one is made, the other is a conflict, never a server error (review, 30 Nov).
+        async Task<Exception?> MakeAsync()
+        {
+            using IServiceScope own = _factory.Services.CreateScope();
+            try
+            {
+                await own.ServiceProvider.GetRequiredService<IServiceClients>().CreateAsync(new ServiceClientInput(robot.Id, "acme site race"));
+                return null;
+            }
+            catch (Exception e)
+            {
+                return e;
+            }
+        }
+
+        Exception?[] raced = await Task.WhenAll(MakeAsync(), MakeAsync());
+        Assert.Single(raced, e => e is null);
+        Assert.Equal(GuardErrorCodes.Conflict, Assert.IsType<UserFriendlyException>(raced.Single(e => e is not null)).Code);
+        Assert.Single(await clients.ListAsync(robot.Id), c => c.Name == "acme site race");
+
+        // An account that stops being active gets no new secret, as it gets no new client (review, 30 Nov).
+        await accounts.DeactivateAsync(robot.Id);
+        Assert.Contains("isn't active", (await Assert.ThrowsAsync<UserFriendlyException>(() => clients.NewSecretAsync(hq.Client.Id))).Message);
+        await Assert.ThrowsAsync<UserFriendlyException>(() => clients.CreateAsync(new ServiceClientInput(robot.Id, "after")));
+
         async Task<(SecretMatch, SecretMatch)> MatchAsync(Guid id, string first, string second)
         {
             ServiceClient row = await services.GetRequiredService<GuardDb>().RunAsync(db => db.ServiceClients.AsNoTracking().FirstAsync(c => c.Id == id));
