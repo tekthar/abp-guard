@@ -88,7 +88,7 @@ public sealed record MailSettingsInput([property: JsonRequired] bool Enabled, st
 /// it; nothing else should, so every message is in the log.
 /// </summary>
 public class MailSender(IServiceScopeFactory scopes, IDataProtectionProvider protection, IConfiguration configuration, IServiceProvider services,
-    IOptions<NotifyMailOptions> options, IEnumerable<INotifyMailStepUp> stepUps)
+    IOptions<NotifyMailOptions> options)
 {
     // A host without a hosting environment (a test, a tool) is no development server.
     private IHostEnvironment? Environment => services.GetService<IHostEnvironment>();
@@ -151,7 +151,10 @@ public class MailSender(IServiceScopeFactory scopes, IDataProtectionProvider pro
 
         if (!input.ClearPassword && !string.IsNullOrEmpty(input.Password))
         {
-            if (!stepUps.Any())
+            // Asked for here, not when the sender is made: an application's step-up may itself send through the outbox
+            // (a code by mail), which takes this sender.
+            List<INotifyMailStepUp> stepUps = [.. services.GetServices<INotifyMailStepUp>()];
+            if (stepUps.Count == 0)
             {
                 throw new UserFriendlyException("A new password for the mail server needs this server's step-up, which it doesn't ask for: its application registers one (INotifyMailStepUp).",
                     NotifyMailErrors.NoStepUp);

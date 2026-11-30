@@ -71,6 +71,15 @@ public sealed class MailTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_step_up_that_sends_through_the_outbox_doesnt_loop_back_into_the_sender()
+    {
+        await using NotifyApp app = await StartAsync(("Test:StepUp", "messenger"));
+        Assert.NotNull(app.Get<INotifyMessenger>());
+        MailSettingsDto saved = await app.Get<MailSender>().SaveAsync(Smtp("s3cret"), default);
+        Assert.True(saved.HasPassword);
+    }
+
+    [Fact]
     public async Task The_pickup_folder_keeps_one_eml_per_message_with_what_it_says_in_the_plain_text()
     {
         await using NotifyApp app = await StartAsync();
@@ -163,7 +172,12 @@ public sealed class MailHost : AbpModule
             o.PasswordPurpose = Purpose;
             o.SettingsInConfiguration = configuration["Test:SettingsInConfiguration"] == "true";
         });
-        if (configuration["Test:StepUp"] is { } stepUp)
+        if (configuration["Test:StepUp"] == "messenger")
+        {
+            // As an application's step-up may be: one that sends a code through the outbox, which takes the sender.
+            context.Services.AddTransient<INotifyMailStepUp, MessengerStepUp>();
+        }
+        else if (configuration["Test:StepUp"] is { } stepUp)
         {
             context.Services.AddSingleton<INotifyMailStepUp>(new StepUp(stepUp == "yes"));
         }
@@ -185,6 +199,11 @@ public sealed class MailHost : AbpModule
                 ["en"] = new("Your code", "Your code is {{ code }}."),
             }, Secret: true))
             .Add(new NotifyTemplate("ping", NotifyTemplateKinds.Message, new Dictionary<string, NotifyTemplateText> { ["en"] = new(null, "Ping {{ n }}") })));
+    }
+
+    private sealed class MessengerStepUp(INotifyMessenger messenger) : INotifyMailStepUp
+    {
+        public Task EnsureAsync(CancellationToken cancellationToken) => messenger.HasTemplate("greet") ? Task.CompletedTask : throw new UserFriendlyException("No.");
     }
 
     private sealed class StepUp(bool passes) : INotifyMailStepUp

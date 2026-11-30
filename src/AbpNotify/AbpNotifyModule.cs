@@ -41,9 +41,12 @@ public class AbpNotifyModule : AbpModule
     public override void OnApplicationInitialization(ApplicationInitializationContext context)
     {
         // Mail kept in the database takes the application's step-up for a new password, and refuses one without it.
+        // Whether they're registered, without making them: the application's step-up may need the outbox, which needs mail.
         IServiceProvider services = context.ServiceProvider;
-        if (services.GetService<MailSender>() is not null && !services.GetRequiredService<IOptions<NotifyMailOptions>>().Value.SettingsInConfiguration
-            && !services.GetServices<INotifyMailStepUp>().Any())
+        IServiceProviderIsService? known = services.GetService<IServiceProviderIsService>();
+        bool Registered(Type type) => known?.IsService(type) ?? services.GetService(type) is not null;
+        if (Registered(typeof(MailSender)) && !services.GetRequiredService<IOptions<NotifyMailOptions>>().Value.SettingsInConfiguration
+            && !Registered(typeof(INotifyMailStepUp)))
         {
             services.GetRequiredService<ILogger<AbpNotifyModule>>().LogWarning(
                 "A new mail server password is refused: the application registers no step-up for it (INotifyMailStepUp).");
