@@ -4,10 +4,21 @@ All notable changes to AbpGuard (Toda.Guard until 0.1.0) are written here. The f
 and the packages follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html): before 1.0, a minor version may
 change the API.
 
-## [Unreleased]
+## [0.11.0] - 2026-11-30
 
 ### Added
 
+- **Service clients** (off by default: `Guard:Features:ServiceClients`, docs/service-clients.md): OAuth client
+  credentials bound to a service account, for a server that acts as that account for as long as a link lasts.
+  `POST /connect/token` with `grant_type=client_credentials` gives a 10-minute access token
+  (`Guard:ServiceClients:TokenMinutes`, 5-60), with no refresh or id token. It carries the client's read or write access
+  and its resource and tool limits in the claims the acting context already reads, and `amr` `client`, so it never
+  passes a step-up. A host makes, lists and deletes clients, and replaces a secret with an overlap (a day by default,
+  zero to 7), through `IServiceClients`; `ServiceClientChangedEto` tells it of changes. Secrets (`gss_…`) are kept only
+  as SHA-256 and shown once; client IDs are `svc_…`. 60 tokens an hour per client, counted across servers. Wrong
+  secrets lock out the address that sent them, not the client, and count toward the sign-in limit by address.
+  Deactivating, locking or erasing the account stops its clients' tokens at once; a merge deletes the merged account's
+  clients. Guard's admin endpoints for them, their OpenAPI and an @abpjs/ui panel come in a later release.
 - **People to add to a scope** (`GET api/guard/scopes/{scopeKey}/members/candidates?search=&type=`): for whoever may change
   the scope's members (the host's `AccessAsync` with `Edit`, or a site admin), so a project's or a unit's managers who
   aren't site admins can pick people and groups. Active accounts (not deactivated or locked by an admin, not merged or
@@ -28,6 +39,24 @@ change the API.
 - **A strong step-up's message names only the ways the person has:** "Confirm it's you with your passkey." for someone
   with only a passkey, "…with your authenticator app." (or "…your password and authenticator app.") for someone with
   only the app; both, as before, for someone with both. The error's data (`methods`, `appCodeAlone`) is unchanged.
+
+### Upgrading
+
+- **Migrations**, run by the usual migrate at start: `guard.service_clients` (`ServiceClients`, then
+  `ServiceClientAddressLocks`), and an index on `oidc_tokens (ApplicationId, CreationDate)` through OpenIddict's context
+  (`ServiceClientTokens`).
+- **Service clients' switch:** turning `Guard:Features:ServiceClients` on takes a restart (the grant type is read at
+  start; until then the discovery document doesn't name `client_credentials`); turning it off acts at once.
+- **`amr` `client`:** a host with its own `amr` checks sees `client`, and no `pwd` or `mfa`, on a service client's token.
+- **Behind a proxy**, a service client's address lock uses `RemoteIpAddress`: set forwarded headers, as sign-in's rate
+  limit already needs.
+- **Start check:** `Guard:ServiceClients:TokenMinutes` outside 5-60, `TokensPerHour` below 1, or `Overlap` outside 0-7
+  days stops the site from starting.
+- **New audit types:** `service-client.created`, `.secret`, `.previous-secret-ended`, `.unlocked`, `.deleted`,
+  `.first-token`, `.previous-secret-used`, `.new-address`, `.locked`, `.rate-limited`.
+- **Personal data:** `guard.service_clients` is in the data map with the sign-in secrets.
+- **Legal holds** now also stop retention: a host's own `IPersonalDataSweeper` should ask `IPersonalDataHolds` and leave
+  what's held.
 
 ## [0.10.0] - 2026-11-29
 
