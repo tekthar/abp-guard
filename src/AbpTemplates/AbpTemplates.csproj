@@ -10,7 +10,7 @@
   <ItemGroup>
     <!-- PostgreSQL, as AbpGuard: a key unique among the site's rows too (NULLS NOT DISTINCT). -->
     <PackageReference Include="Volo.Abp.EntityFrameworkCore.PostgreSql" Version="$(AbpVersion)" />
-    <PackageReference Include="Fluid.Core" Version="2.40.0" />
+    <PackageReference Include="Fluid.Core" Version="3.0.1" />
     <PackageReference Include="Markdig" Version="1.4.0" />
     <PackageReference Include="JsonSchema.Net" Version="9.4.0" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
