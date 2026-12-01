@@ -30,7 +30,7 @@ public class AbpGuardModule : AbpModule
     public const string GuardBearer = "GuardBearer";
 
     /// <summary>The packages' version, as Directory.Build.props gives it (scripts/check-release.sh checks the two agree).</summary>
-    public const string Version = "0.17.0";
+    public const string Version = "0.17.1";
 
     /// <summary>
     /// The scheme for a request: a personal access token, any other bearer token (OpenIddict's), or with no
@@ -43,6 +43,18 @@ public class AbpGuardModule : AbpModule
 
     /// <summary>What Guard's outbox carries: every concrete GuardEvent, the contracts' *Eto records.</summary>
     public static bool Carries(Type type) => typeof(GuardEvent).IsAssignableFrom(type) && !type.IsAbstract;
+
+    /// <summary>
+    /// Guard names the account in "sub" and its username in "name", on every way in (sessions, personal tokens, service
+    /// clients' and apps' tokens). ABP's current user (<c>ICurrentUser</c>) reads them from <c>AbpClaimTypes</c>, which
+    /// otherwise point elsewhere, so a host's code or a package that asks ABP who's calling would see no one (0.17.1). A host
+    /// that names them otherwise sets its own after this.
+    /// </summary>
+    public override void PreConfigureServices(ServiceConfigurationContext context)
+    {
+        Volo.Abp.Security.Claims.AbpClaimTypes.UserId = "sub";
+        Volo.Abp.Security.Claims.AbpClaimTypes.UserName = "name";
+    }
 
     public override void ConfigureServices(ServiceConfigurationContext context)
     {

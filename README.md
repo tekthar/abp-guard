@@ -176,6 +176,9 @@ may change a scope's members finds people and groups to add at `members/candidat
 names or their whole address, never an address in return, 60 searches a minute each; the host may narrow them with
 `FilterCandidatesAsync`. The design and its reviews are in `docs/scope-members.md`.
 
+Guard names the signed-in account in `sub` and its username in `name`, and sets ABP's `AbpClaimTypes` to read them
+(0.17.1), so ABP's `ICurrentUser` is that account in a host's code and in packages that ask ABP who's calling.
+
 `AddGuardKeyRing(certificate)` keeps the Data Protection key ring in Guard's database encrypted by a certificate. Every
 server needs the same certificate with its private key.
 

@@ -4,6 +4,16 @@ All notable changes to AbpGuard (Toda.Guard until 0.1.0) are written here. The f
 and the packages follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html): before 1.0, a minor version may
 change the API.
 
+## [0.17.1] - 2026-12-01
+
+### Fixed
+
+- **ABP's current user is Guard's account.** Guard names the account in `sub` and its username in `name`; ABP's
+  `ICurrentUser` reads `AbpClaimTypes.UserId` and `UserName`, which pointed elsewhere, so in a Guard host it had no id
+  and no name. A host's code or a package that asks ABP who's calling (a backup's download link for the admin who
+  asked, a webhook's maker) then saw no one, and a link meant for one admin was every admin's. `AbpGuardModule` now sets
+  both in `PreConfigureServices`; a host that names them otherwise sets its own after.
+
 ## [0.17.0] - 2026-12-01
 
 ### Added
